@@ -1,0 +1,108 @@
+#!/usr/bin/env bash
+set -u
+
+APP_DIR="$(cd "$(dirname "$0")/../../.." && pwd)"
+PORT="${PORT:-4174}"
+URL="http://127.0.0.1:${PORT}/"
+PID_FILE="$APP_DIR/.andiamo-server.pid"
+LOG_FILE="$APP_DIR/.andiamo-server.log"
+
+show_error() {
+  local msg="$1"
+  if [ "${ANDIAMO_SILENT:-0}" = "1" ]; then
+    echo "Andiamo 起動エラー: $msg" >&2
+  else
+    osascript - "$msg" <<'EOF'
+on run argv
+  display dialog (item 1 of argv) with title "Andiamo" buttons {"OK"} default button "OK" with icon stop
+end run
+EOF
+  fi
+}
+
+open_browser() {
+  if [ "${ANDIAMO_NO_OPEN:-0}" != "1" ]; then
+    open "$URL"
+  fi
+}
+
+if [ ! -f "$APP_DIR/server/index.mjs" ]; then
+  show_error "このアイコンは Andiamo フォルダ内に置いたまま使ってください。"
+  exit 1
+fi
+
+# 二重起動防止: すでに起動中ならブラウザのみ開く
+if curl -fsS --max-time 1 "http://127.0.0.1:${PORT}/api/sync/status" >/dev/null 2>&1; then
+  open_browser
+  exit 0
+fi
+
+# Node.js / npm の探索
+NODE_BIN=""
+for candidate in \
+  "$(command -v node 2>/dev/null || true)" \
+  "/usr/local/bin/node" \
+  "/opt/homebrew/bin/node" \
+  "$HOME/.volta/bin/node"
+do
+  if [ -n "$candidate" ] && [ -x "$candidate" ]; then
+    NODE_BIN="$candidate"
+    break
+  fi
+done
+
+if [ -z "$NODE_BIN" ] && [ -d "$HOME/.nvm/versions/node" ]; then
+  for candidate in "$HOME"/.nvm/versions/node/*/bin/node; do
+    if [ -x "$candidate" ]; then
+      NODE_BIN="$candidate"
+    fi
+  done
+fi
+
+if [ -z "$NODE_BIN" ]; then
+  show_error "Node.js が見つかりません。nodejs.org から LTS 版をインストールしてください。"
+  exit 1
+fi
+
+NODE_DIR="$(dirname "$NODE_BIN")"
+NPM_BIN="$NODE_DIR/npm"
+if [ ! -x "$NPM_BIN" ]; then
+  NPM_BIN="$(command -v npm 2>/dev/null || true)"
+fi
+
+export PATH="$NODE_DIR:/usr/local/bin:/opt/homebrew/bin:$PATH"
+
+# 未ビルド時は自動ビルド
+if [ ! -f "$APP_DIR/dist/index.html" ]; then
+  if [ -z "$NPM_BIN" ] || [ ! -x "$NPM_BIN" ]; then
+    show_error "未ビルドのためビルドが必要ですが、npm が見つかりませんでした。"
+    exit 1
+  fi
+  if ! (cd "$APP_DIR" && "$NPM_BIN" run build >> "$LOG_FILE" 2>&1); then
+    TAIL_LOG="$(tail -n 10 "$LOG_FILE" 2>/dev/null || true)"
+    show_error "アプリのビルドに失敗しました。\n\n$TAIL_LOG"
+    exit 1
+  fi
+fi
+
+# バックグラウンドでサーバーを起動
+cd "$APP_DIR" || exit 1
+PORT="$PORT" nohup "$NODE_BIN" "$APP_DIR/server/index.mjs" >> "$LOG_FILE" 2>&1 < /dev/null &
+SERVER_PID=$!
+echo "$SERVER_PID" > "$PID_FILE"
+
+# 起動待機（最大5秒 = 0.2秒 × 25回）
+for _ in $(seq 1 25); do
+  if curl -fsS --max-time 1 "http://127.0.0.1:${PORT}/api/sync/status" >/dev/null 2>&1; then
+    open_browser
+    exit 0
+  fi
+  if ! kill -0 "$SERVER_PID" 2>/dev/null; then
+    break
+  fi
+  sleep 0.2
+done
+
+TAIL_LOG="$(tail -n 10 "$LOG_FILE" 2>/dev/null || true)"
+show_error "サーバーの起動を確認できませんでした。\n\n$TAIL_LOG"
+exit 1

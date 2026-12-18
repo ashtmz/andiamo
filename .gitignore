@@ -1,0 +1,7 @@
+node_modules/
+dist/
+.andiamo-sync.json
+.andiamo-server.pid
+.andiamo-server.log
+.env
+.DS_Store

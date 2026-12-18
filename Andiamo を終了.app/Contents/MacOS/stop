@@ -1,0 +1,71 @@
+#!/usr/bin/env bash
+set -u
+
+APP_DIR="$(cd "$(dirname "$0")/../../.." && pwd)"
+PID_FILE="$APP_DIR/.andiamo-server.pid"
+
+TARGET_PIDS=()
+
+add_pid_unique() {
+  local candidate="$1"
+  [ -z "$candidate" ] && return
+  for existing in "${TARGET_PIDS[@]:-}"; do
+    if [ "$existing" = "$candidate" ]; then
+      return
+    fi
+  done
+  TARGET_PIDS+=("$candidate")
+}
+
+if [ -f "$PID_FILE" ]; then
+  FILE_PID="$(cat "$PID_FILE" 2>/dev/null || true)"
+  if [[ "$FILE_PID" =~ ^[0-9]+$ ]] && kill -0 "$FILE_PID" 2>/dev/null; then
+    CMD_LINE="$(ps -p "$FILE_PID" -o command= 2>/dev/null || true)"
+    if [[ "$CMD_LINE" == *"server/index.mjs"* ]]; then
+      add_pid_unique "$FILE_PID"
+    fi
+  fi
+fi
+
+while IFS= read -r found_pid; do
+  if [[ "$found_pid" =~ ^[0-9]+$ ]]; then
+    add_pid_unique "$found_pid"
+  fi
+done < <(pgrep -f "$APP_DIR/server/index.mjs" 2>/dev/null || true)
+
+if [ "${#TARGET_PIDS[@]}" -gt 0 ]; then
+  for pid in "${TARGET_PIDS[@]}"; do
+    kill "$pid" 2>/dev/null || true
+  done
+
+  for _ in $(seq 1 15); do
+    STILL_ALIVE=0
+    for pid in "${TARGET_PIDS[@]}"; do
+      if kill -0 "$pid" 2>/dev/null; then
+        STILL_ALIVE=1
+        break
+      fi
+    done
+    if [ "$STILL_ALIVE" -eq 0 ]; then
+      break
+    fi
+    sleep 0.2
+  done
+
+  for pid in "${TARGET_PIDS[@]}"; do
+    if kill -0 "$pid" 2>/dev/null; then
+      kill -9 "$pid" 2>/dev/null || true
+    fi
+  done
+
+  rm -f "$PID_FILE"
+
+  if [ "${ANDIAMO_SILENT:-0}" != "1" ]; then
+    osascript -e 'display notification "サーバーを停止しました。" with title "Andiamo"'
+  fi
+else
+  rm -f "$PID_FILE"
+  if [ "${ANDIAMO_SILENT:-0}" != "1" ]; then
+    osascript -e 'display dialog "Andiamo は現在起動していません。" with title "Andiamo" buttons {"OK"} default button "OK"'
+  fi
+fi

@@ -1,0 +1,803 @@
+import { useEffect, useRef, useState } from 'react';
+import L from 'leaflet';
+import {
+  Bookmark,
+  Camera,
+  CheckCircle2,
+  Edit3,
+  ExternalLink,
+  FolderOpen,
+  MapPin,
+  Plus,
+  Star,
+  Trash2,
+  Upload,
+  X,
+} from 'lucide-react';
+import {
+  CATEGORY_MAP,
+  createId,
+  PRIORITY_LABELS,
+  REVISIT_LABELS,
+  STATUS_LABELS,
+} from '../lib/constants';
+import { deleteLocalPhoto, resizeImageFile, saveLocalPhoto } from '../lib/localDb';
+import { createSpotDivIcon } from '../lib/mapPin';
+import { getSpotRemotePhotoUrl, usePhotoSrc } from '../lib/photoUrl';
+import { deletePhotoFromSpot, fetchSpotImages, uploadPhotoToSpot } from '../lib/syncService';
+import type { Community, RevisitIntent, Spot, SpotDirectoryEntry, SpotPhoto, SyncStatus } from '../types';
+import { CategoryIcon } from './CategoryIcon';
+
+interface SpotDetailModalProps {
+  spot: Spot;
+  community?: Community;
+  syncStatus: SyncStatus | null;
+  initialOpenVisitForm?: boolean;
+  onClose: () => void;
+  onEdit: (spot: Spot) => void;
+  onDelete: (spotId: string) => void;
+  onUpdateSpot: (updated: Spot) => void;
+  onNotify: (msg: string, isError?: boolean) => void;
+}
+
+function PhotoThumbItem({
+  photo,
+  onClick,
+  onRemove,
+}: {
+  photo: SpotPhoto;
+  onClick: () => void;
+  onRemove: () => void;
+}) {
+  const src = usePhotoSrc(photo, 512);
+  return (
+    <div className="photo-thumb-card">
+      {src ? (
+        <img src={src} alt={photo.caption || photo.filename} onClick={onClick} />
+      ) : (
+        <div
+          style={{
+            width: '100%',
+            height: '100%',
+            display: 'grid',
+            placeItems: 'center',
+            color: 'var(--text-light)',
+            fontSize: '0.74rem',
+            padding: 8,
+            textAlign: 'center',
+          }}
+        >
+          読み込み不可
+        </div>
+      )}
+      <button
+        type="button"
+        className="photo-delete-btn"
+        title="写真を削除"
+        aria-label="写真を削除"
+        onClick={(e) => {
+          e.stopPropagation();
+          onRemove();
+        }}
+      >
+        <X size={13} />
+      </button>
+    </div>
+  );
+}
+
+function SpotLightbox({
+  photo,
+  onClose,
+  onSaveCaption,
+}: {
+  photo: SpotPhoto;
+  onClose: () => void;
+  onSaveCaption: (caption: string) => void;
+}) {
+  const src = usePhotoSrc(photo, 1920);
+  const [caption, setCaption] = useState(photo.caption || '');
+
+  return (
+    <div className="lightbox-backdrop" onClick={onClose}>
+      <div
+        style={{ position: 'relative', display: 'flex', flexDirection: 'column', alignItems: 'center' }}
+        onClick={(e) => e.stopPropagation()}
+      >
+        {src ? (
+          <img className="lightbox-img" src={src} alt={photo.caption || photo.filename} />
+        ) : (
+          <div style={{ color: '#fff', padding: 40 }}>画像を読み込めませんでした</div>
+        )}
+        <div className="lightbox-bar">
+          <input
+            className="field-input"
+            style={{ width: 260, background: 'rgba(255,255,255,0.95)' }}
+            value={caption}
+            onChange={(e) => setCaption(e.target.value)}
+            placeholder="写真のメモ・キャプション"
+          />
+          <button
+            type="button"
+            className="btn btn-primary btn-sm"
+            onClick={() => {
+              onSaveCaption(caption.trim());
+              onClose();
+            }}
+          >
+            メモを保存
+          </button>
+          <button type="button" className="btn btn-secondary btn-sm" onClick={onClose}>
+            閉じる
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function SpotRemotePickerModal({
+  onClose,
+  onPick,
+}: {
+  onClose: () => void;
+  onPick: (entry: SpotDirectoryEntry) => void;
+}) {
+  const [currentPath, setCurrentPath] = useState('/');
+  const [entries, setEntries] = useState<SpotDirectoryEntry[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    async function load() {
+      setLoading(true);
+      setError(null);
+      try {
+        const res = await fetchSpotImages(currentPath);
+        if (active) setEntries(res.entries);
+      } catch (err) {
+        if (active) {
+          setError(err instanceof Error ? err.message : '画像一覧の取得に失敗しました。');
+        }
+      } finally {
+        if (active) setLoading(false);
+      }
+    }
+    void load();
+    return () => {
+      active = false;
+    };
+  }, [currentPath]);
+
+  const parentPath =
+    currentPath === '/'
+      ? null
+      : currentPath.split('/').slice(0, -1).join('/') || '/';
+
+  return (
+    <div className="modal-backdrop" style={{ zIndex: 80 }} onClick={onClose}>
+      <div className="modal-panel" onClick={(e) => e.stopPropagation()}>
+        <div className="modal-header">
+          <h2>Creator Spot の写真から選ぶ</h2>
+          <button type="button" className="btn btn-ghost btn-sm" onClick={onClose}>
+            <X size={18} />
+          </button>
+        </div>
+        <div className="modal-body">
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+            {parentPath && (
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                onClick={() => setCurrentPath(parentPath)}
+              >
+                上のフォルダへ
+              </button>
+            )}
+            <span style={{ fontSize: '0.84rem', color: 'var(--text-muted)' }}>
+              現在地: <code>{currentPath}</code>
+            </span>
+          </div>
+
+          {error && <div className="alert-banner error">{error}</div>}
+          {loading ? (
+            <p style={{ color: 'var(--text-muted)' }}>読み込み中...</p>
+          ) : entries.length === 0 ? (
+            <p style={{ color: 'var(--text-muted)' }}>このフォルダに画像はありません。</p>
+          ) : (
+            <div className="photo-grid-sm">
+              {entries.map((entry) =>
+                entry.dir ? (
+                  <button
+                    key={entry.path}
+                    type="button"
+                    className="btn btn-secondary"
+                    style={{
+                      height: '100%',
+                      minHeight: 110,
+                      flexDirection: 'column',
+                      justifyContent: 'center',
+                      wordBreak: 'break-all',
+                    }}
+                    onClick={() => setCurrentPath(entry.path)}
+                  >
+                    <FolderOpen size={24} />
+                    <span style={{ fontSize: '0.78rem' }}>{entry.name}</span>
+                  </button>
+                ) : (
+                  <div
+                    key={entry.path}
+                    className="photo-thumb-card"
+                    style={{ cursor: 'pointer' }}
+                    onClick={() => onPick(entry)}
+                    title={entry.name}
+                  >
+                    <img
+                      src={getSpotRemotePhotoUrl(entry.path, 512)}
+                      alt={entry.name}
+                      loading="lazy"
+                    />
+                  </div>
+                ),
+              )}
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export function SpotDetailModal({
+  spot,
+  community,
+  syncStatus,
+  initialOpenVisitForm = false,
+  onClose,
+  onEdit,
+  onDelete,
+  onUpdateSpot,
+  onNotify,
+}: SpotDetailModalProps) {
+  const category = CATEGORY_MAP[spot.category] || CATEGORY_MAP.other;
+  const [confirmDelete, setConfirmDelete] = useState(false);
+
+  // 訪問記録フォーム
+  const [showVisitForm, setShowVisitForm] = useState(initialOpenVisitForm);
+  const [visitDate, setVisitDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [visitRating, setVisitRating] = useState(5);
+  const [visitRevisit, setVisitRevisit] = useState<RevisitIntent>('definitely');
+  const [visitMemo, setVisitMemo] = useState('');
+
+  // 写真関連
+  const [uploading, setUploading] = useState(false);
+  const [showSpotPicker, setShowSpotPicker] = useState(false);
+  const [lightboxPhoto, setLightboxPhoto] = useState<SpotPhoto | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  // ミニ地図
+  const miniMapContainerRef = useRef<HTMLDivElement | null>(null);
+  const hasCoords = typeof spot.lat === 'number' && typeof spot.lng === 'number';
+
+  useEffect(() => {
+    if (!hasCoords || !miniMapContainerRef.current) return;
+    const map = L.map(miniMapContainerRef.current, {
+      scrollWheelZoom: false,
+      maxZoom: 21,
+    }).setView([spot.lat!, spot.lng!], 14);
+
+    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+      attribution: '&copy; OpenStreetMap contributors',
+      maxZoom: 21,
+      maxNativeZoom: 19,
+    }).addTo(map);
+
+    L.marker([spot.lat!, spot.lng!], { icon: createSpotDivIcon(spot.status) }).addTo(map);
+
+    const timer = setTimeout(() => map.invalidateSize(), 120);
+    return () => {
+      clearTimeout(timer);
+      map.remove();
+    };
+  }, [hasCoords, spot.lat, spot.lng, spot.status]);
+
+  function handleAddVisit(e: React.FormEvent) {
+    e.preventDefault();
+    const now = new Date().toISOString();
+    const newVisit = {
+      id: createId('visit'),
+      date: visitDate || now.slice(0, 10),
+      rating: visitRating,
+      memo: visitMemo.trim(),
+      revisitIntent: visitRevisit,
+      createdAt: now,
+    };
+
+    const updated: Spot = {
+      ...spot,
+      status: 'visited',
+      visits: [newVisit, ...spot.visits],
+      updatedAt: now,
+    };
+    onUpdateSpot(updated);
+    setVisitMemo('');
+    setShowVisitForm(false);
+    onNotify('訪問記録を追加しました。');
+  }
+
+  function handleDeleteVisit(visitId: string) {
+    const now = new Date().toISOString();
+    const updatedVisits = spot.visits.filter((v) => v.id !== visitId);
+    onUpdateSpot({
+      ...spot,
+      visits: updatedVisits,
+      updatedAt: now,
+    });
+    onNotify('訪問記録を削除しました。');
+  }
+
+  async function handleFileSelect(e: React.ChangeEvent<HTMLInputElement>) {
+    const files = Array.from(e.target.files || []);
+    e.target.value = '';
+    if (files.length === 0) return;
+
+    setUploading(true);
+    try {
+      const addedPhotos: SpotPhoto[] = [];
+      const canUploadDirectly = Boolean(syncStatus?.connected && syncStatus?.canWrite);
+
+      for (const file of files) {
+        const processed = await resizeImageFile(file);
+        const localKey = createId('photo');
+        const createdAt = new Date().toISOString();
+
+        await saveLocalPhoto({
+          id: localKey,
+          filename: processed.filename,
+          blob: processed.blob,
+          mimeType: processed.mimeType,
+          createdAt,
+        });
+
+        if (canUploadDirectly) {
+          try {
+            const uploaded = await uploadPhotoToSpot(
+              processed.blob,
+              processed.filename,
+              processed.mimeType,
+            );
+            addedPhotos.push({
+              id: localKey,
+              source: 'spot_upload',
+              spotPath: uploaded.spotPath,
+              localKey,
+              filename: uploaded.filename,
+              createdAt,
+            });
+            continue;
+          } catch {
+            // 接続失敗時はローカル保存のみにとどめる（後の同期で再送される）
+          }
+        }
+
+        addedPhotos.push({
+          id: localKey,
+          source: 'local',
+          localKey,
+          filename: processed.filename,
+          createdAt,
+        });
+      }
+
+      onUpdateSpot({
+        ...spot,
+        photos: [...spot.photos, ...addedPhotos],
+        updatedAt: new Date().toISOString(),
+      });
+      onNotify(`写真 ${addedPhotos.length} 枚を追加しました。`);
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : '写真の追加に失敗しました。', true);
+    } finally {
+      setUploading(false);
+    }
+  }
+
+  function handlePickRemotePhoto(entry: SpotDirectoryEntry) {
+    const createdAt = new Date().toISOString();
+    const newPhoto: SpotPhoto = {
+      id: createId('photo'),
+      source: 'spot_existing',
+      spotPath: entry.path,
+      filename: entry.name,
+      createdAt,
+    };
+    onUpdateSpot({
+      ...spot,
+      photos: [...spot.photos, newPhoto],
+      updatedAt: createdAt,
+    });
+    setShowSpotPicker(false);
+    onNotify('Creator Spot の写真をスポットに紐づけました。');
+  }
+
+  async function handleRemovePhoto(photo: SpotPhoto) {
+    if (photo.localKey) {
+      await deleteLocalPhoto(photo.localKey).catch(() => {});
+    }
+    if (
+      photo.source === 'spot_upload' &&
+      photo.spotPath &&
+      syncStatus?.connected &&
+      syncStatus?.canWrite
+    ) {
+      await deletePhotoFromSpot(photo.spotPath).catch(() => {});
+    }
+    onUpdateSpot({
+      ...spot,
+      photos: spot.photos.filter((p) => p.id !== photo.id),
+      updatedAt: new Date().toISOString(),
+    });
+    onNotify('写真を削除しました。');
+  }
+
+  function handleSaveCaption(photoId: string, caption: string) {
+    onUpdateSpot({
+      ...spot,
+      photos: spot.photos.map((p) => (p.id === photoId ? { ...p, caption: caption || undefined } : p)),
+      updatedAt: new Date().toISOString(),
+    });
+  }
+
+  const sortedVisits = [...spot.visits].sort((a, b) => b.date.localeCompare(a.date));
+
+  return (
+    <div className="modal-backdrop" onClick={onClose}>
+      <div className="modal-panel wide" onClick={(e) => e.stopPropagation()}>
+        <div className="modal-header">
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
+            <span className={`status-badge ${spot.status}`}>
+              {spot.status === 'want' ? <Bookmark size={12} /> : <CheckCircle2 size={12} />}
+              {STATUS_LABELS[spot.status]}
+            </span>
+            <h2 style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+              {spot.name}
+            </h2>
+          </div>
+
+          <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+            <button type="button" className="btn btn-secondary btn-sm" onClick={() => onEdit(spot)}>
+              <Edit3 size={14} />
+              編集
+            </button>
+            {!confirmDelete ? (
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm"
+                onClick={() => setConfirmDelete(true)}
+                title="スポットを削除"
+              >
+                <Trash2 size={15} />
+              </button>
+            ) : (
+              <button
+                type="button"
+                className="btn btn-danger btn-sm"
+                onClick={() => onDelete(spot.id)}
+              >
+                本当に削除
+              </button>
+            )}
+            <button type="button" className="btn btn-ghost btn-sm" onClick={onClose} aria-label="閉じる">
+              <X size={18} />
+            </button>
+          </div>
+        </div>
+
+        <div className="modal-body">
+          {/* メタ情報 */}
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
+            {community && (
+              <span className="community-badge">
+                <span className="community-dot sm" style={{ backgroundColor: community.color }} />
+                {community.name}
+              </span>
+            )}
+            <span
+              className="category-tag"
+              style={{ backgroundColor: category.bgColor, color: category.color }}
+            >
+              <CategoryIcon category={spot.category} size={13} />
+              {category.label}
+            </span>
+            {spot.area && (
+              <span className="tag-chip">
+                <MapPin size={12} style={{ verticalAlign: '-2px', marginRight: 3 }} />
+                {spot.area}
+              </span>
+            )}
+            {spot.status === 'want' && spot.priority && (
+              <span className="tag-chip">{PRIORITY_LABELS[spot.priority]}</span>
+            )}
+            {spot.tags.map((tag) => (
+              <span key={tag} className="tag-chip">
+                #{tag}
+              </span>
+            ))}
+          </div>
+
+          {spot.memo && (
+            <div className="section-card" style={{ background: '#ffffff' }}>
+              <div style={{ fontSize: '0.8rem', fontWeight: 700, color: 'var(--text-light)' }}>
+                目的地メモ
+              </div>
+              <div style={{ whiteSpace: 'pre-wrap', fontSize: '0.94rem' }}>{spot.memo}</div>
+            </div>
+          )}
+
+          {(spot.address || spot.url || hasCoords) && (
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, alignItems: 'center' }}>
+              {spot.address && (
+                <span style={{ fontSize: '0.86rem', color: 'var(--text-muted)' }}>
+                  住所: {spot.address}
+                </span>
+              )}
+              {spot.url && (
+                <a
+                  href={spot.url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="btn btn-secondary btn-sm"
+                >
+                  <ExternalLink size={13} />
+                  参考リンクを開く
+                </a>
+              )}
+              {hasCoords && (
+                <a
+                  href={`https://www.google.com/maps/search/?api=1&query=${spot.lat},${spot.lng}`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="btn btn-secondary btn-sm"
+                >
+                  <MapPin size={13} />
+                  Googleマップで開く
+                </a>
+              )}
+            </div>
+          )}
+
+          {hasCoords && (
+            <div className="mini-map-box" style={{ height: 190 }} ref={miniMapContainerRef} />
+          )}
+
+          {/* 訪問記録 */}
+          <div className="section-card">
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <h3 className="section-title">
+                <CheckCircle2 size={16} color="var(--visited-color)" />
+                行った記録（{spot.visits.length}件）
+              </h3>
+              <button
+                type="button"
+                className="btn btn-primary btn-sm"
+                onClick={() => setShowVisitForm((prev) => !prev)}
+              >
+                <Plus size={14} />
+                {showVisitForm ? '入力を閉じる' : '訪問記録を追加'}
+              </button>
+            </div>
+
+            {showVisitForm && (
+              <form
+                onSubmit={handleAddVisit}
+                style={{
+                  background: '#ffffff',
+                  border: '1px solid var(--border-color)',
+                  borderRadius: 'var(--radius-sm)',
+                  padding: 12,
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 10,
+                }}
+              >
+                <div className="form-grid">
+                  <div className="form-field">
+                    <label className="form-label" htmlFor="detail-visit-date">
+                      訪問日
+                    </label>
+                    <input
+                      id="detail-visit-date"
+                      type="date"
+                      className="field-input"
+                      value={visitDate}
+                      onChange={(e) => setVisitDate(e.target.value)}
+                    />
+                  </div>
+                  <div className="form-field">
+                    <span className="form-label">星評価</span>
+                    <div style={{ display: 'flex', gap: 4, paddingTop: 4 }}>
+                      {[1, 2, 3, 4, 5].map((n) => (
+                        <button
+                          key={n}
+                          type="button"
+                          className="btn btn-ghost btn-sm"
+                          style={{ padding: 4 }}
+                          onClick={() => setVisitRating(n)}
+                        >
+                          <Star
+                            size={20}
+                            fill={n <= visitRating ? '#f59e0b' : 'none'}
+                            color={n <= visitRating ? '#f59e0b' : '#cbd5e1'}
+                          />
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  <div className="form-field full">
+                    <label className="form-label" htmlFor="detail-revisit">
+                      再訪メモ
+                    </label>
+                    <select
+                      id="detail-revisit"
+                      className="field-select"
+                      value={visitRevisit}
+                      onChange={(e) => setVisitRevisit(e.target.value as RevisitIntent)}
+                    >
+                      {Object.entries(REVISIT_LABELS).map(([val, label]) => (
+                        <option key={val} value={val}>
+                          {label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div className="form-field full">
+                    <label className="form-label" htmlFor="detail-visit-memo">
+                      感想・メモ
+                    </label>
+                    <textarea
+                      id="detail-visit-memo"
+                      className="field-textarea"
+                      value={visitMemo}
+                      onChange={(e) => setVisitMemo(e.target.value)}
+                      placeholder="注文したもの、混雑具合、次回やりたいこと等"
+                    />
+                  </div>
+                </div>
+                <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    onClick={() => setShowVisitForm(false)}
+                  >
+                    キャンセル
+                  </button>
+                  <button type="submit" className="btn btn-primary btn-sm">
+                    記録を保存
+                  </button>
+                </div>
+              </form>
+            )}
+
+            {sortedVisits.length === 0 ? (
+              <p style={{ margin: 0, fontSize: '0.86rem', color: 'var(--text-light)' }}>
+                まだ訪問記録がありません。行った日付や感想を記録できます。
+              </p>
+            ) : (
+              sortedVisits.map((visit) => (
+                <div key={visit.id} className="visit-item">
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+                      <strong>{visit.date}</strong>
+                      <span className="rating-stars">
+                        {Array.from({ length: 5 }).map((_, idx) => (
+                          <Star
+                            key={idx}
+                            size={14}
+                            fill={idx < visit.rating ? '#f59e0b' : 'none'}
+                            color={idx < visit.rating ? '#f59e0b' : '#cbd5e1'}
+                          />
+                        ))}
+                      </span>
+                      <span className="tag-chip">{REVISIT_LABELS[visit.revisitIntent]}</span>
+                    </div>
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-sm"
+                      onClick={() => handleDeleteVisit(visit.id)}
+                      title="この訪問記録を削除"
+                    >
+                      <Trash2 size={14} />
+                    </button>
+                  </div>
+                  {visit.memo && (
+                    <div style={{ fontSize: '0.88rem', whiteSpace: 'pre-wrap' }}>{visit.memo}</div>
+                  )}
+                </div>
+              ))
+            )}
+          </div>
+
+          {/* 写真セクション */}
+          <div className="section-card">
+            <div
+              style={{
+                display: 'flex',
+                justifyContent: 'space-between',
+                alignItems: 'center',
+                flexWrap: 'wrap',
+                gap: 8,
+              }}
+            >
+              <h3 className="section-title">
+                <Camera size={16} />
+                写真（{spot.photos.length}枚）
+              </h3>
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  accept="image/*"
+                  multiple
+                  style={{ display: 'none' }}
+                  onChange={handleFileSelect}
+                />
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  onClick={() => fileInputRef.current?.click()}
+                  disabled={uploading}
+                >
+                  <Upload size={14} />
+                  {uploading ? '処理中...' : '端末から写真を追加'}
+                </button>
+                {syncStatus?.connected && (
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    onClick={() => setShowSpotPicker(true)}
+                  >
+                    <FolderOpen size={14} />
+                    Creator Spot から選ぶ
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {spot.photos.length === 0 ? (
+              <p style={{ margin: 0, fontSize: '0.86rem', color: 'var(--text-light)' }}>
+                写真はまだありません。旅の思い出写真やメニュー写真を添付できます。
+              </p>
+            ) : (
+              <div className="photo-grid-sm">
+                {spot.photos.map((photo) => (
+                  <PhotoThumbItem
+                    key={photo.id}
+                    photo={photo}
+                    onClick={() => setLightboxPhoto(photo)}
+                    onRemove={() => handleRemovePhoto(photo)}
+                  />
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+
+      {showSpotPicker && (
+        <SpotRemotePickerModal
+          onClose={() => setShowSpotPicker(false)}
+          onPick={handlePickRemotePhoto}
+        />
+      )}
+
+      {lightboxPhoto && (
+        <SpotLightbox
+          photo={lightboxPhoto}
+          onClose={() => setLightboxPhoto(null)}
+          onSaveCaption={(caption) => handleSaveCaption(lightboxPhoto.id, caption)}
+        />
+      )}
+    </div>
+  );
+}
