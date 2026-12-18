@@ -791,9 +791,59 @@ out center 50;
     return pois;
   }
 
+  async function resolveGoogleMapsShortUrl(rawUrl) {
+    let parsed;
+    try {
+      parsed = new URL(String(rawUrl || '').trim());
+    } catch {
+      const err = new Error('URL の形式が正しくありません。');
+      err.status = 400;
+      throw err;
+    }
+
+    const host = parsed.hostname.toLowerCase();
+    const isAllowedShortHost =
+      parsed.protocol === 'https:' &&
+      (host === 'maps.app.goo.gl' ||
+        (host === 'goo.gl' && parsed.pathname.startsWith('/maps')) ||
+        (host === 'g.co' && parsed.pathname.startsWith('/kgs')));
+
+    if (!isAllowedShortHost) {
+      const err = new Error('Google マップの短縮 URL のみ展開できます。');
+      err.status = 400;
+      throw err;
+    }
+
+    const res = await fetchImpl(parsed.href, {
+      method: 'GET',
+      redirect: 'follow',
+      headers: { 'User-Agent': USER_AGENT },
+      signal: AbortSignal.timeout(6000),
+    });
+    res.body?.cancel?.().catch(() => {});
+
+    let finalUrl;
+    try {
+      finalUrl = new URL(res.url || parsed.href);
+    } catch {
+      const err = new Error('Google マップの展開先 URL を解釈できませんでした。');
+      err.status = 400;
+      throw err;
+    }
+
+    if (!/(^|\.)google\.[a-z.]+$/i.test(finalUrl.hostname)) {
+      const err = new Error('Google マップの URL に解決されませんでした。');
+      err.status = 400;
+      throw err;
+    }
+
+    return { expandedUrl: finalUrl.href };
+  }
+
   return {
     searchPlaces,
     reverseGeocode,
     fetchPois,
+    resolveGoogleMapsShortUrl,
   };
 }

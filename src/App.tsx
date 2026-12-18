@@ -16,11 +16,17 @@ import { SpotCard } from './components/SpotCard';
 import { SpotDetailModal } from './components/SpotDetailModal';
 import { SpotFormModal } from './components/SpotFormModal';
 import { SyncSettingsModal } from './components/SyncSettingsModal';
+import { resetGeoBackendAvailability } from './lib/clientGeo';
 import {
   decodeCommunitySharePayload,
   encodeCommunitySharePayload,
   encodeCommunitySharePayloadSync,
 } from './lib/communityShare';
+import {
+  clearSyncServerConfig,
+  getSyncServerConfig,
+  saveSyncServerConfig,
+} from './lib/syncEndpoint';
 import {
   buildCommunityUrl,
   CATEGORIES,
@@ -107,6 +113,7 @@ export function App() {
   const [initialCoords, setInitialCoords] = useState<{ lat: number; lng: number } | null>(null);
 
   const [syncModalOpen, setSyncModalOpen] = useState(false);
+  const [syncServerConfig, setSyncServerConfig] = useState(() => getSyncServerConfig());
   const [syncStatus, setSyncStatus] = useState<SyncStatus | null>(null);
   const [isSyncing, setIsSyncing] = useState(false);
   const [autoSync, setAutoSync] = useState<boolean>(() => {
@@ -656,6 +663,33 @@ export function App() {
     return { copiedCount: clonedSpots.length, skippedCount };
   }
 
+  async function handleSaveSyncServer(serverUrl: string, accessKey: string) {
+    const saved = saveSyncServerConfig(serverUrl, accessKey);
+    if (!saved.serverUrl) {
+      throw new Error('https:// または http:// で始まる正しいサーバー URL を入力してください。');
+    }
+    setSyncServerConfig(saved);
+    resetGeoBackendAvailability();
+    const nextStatus = await fetchSyncStatus();
+    setSyncStatus(nextStatus);
+    if (nextStatus.error) {
+      throw new Error(nextStatus.error);
+    }
+    notify('同期サーバーに接続しました。');
+    if (nextStatus.connected) {
+      await runSync(nextStatus);
+    }
+  }
+
+  async function handleDisconnectSyncServer() {
+    clearSyncServerConfig();
+    setSyncServerConfig({ serverUrl: '', accessKey: '' });
+    resetGeoBackendAvailability();
+    const nextStatus = await fetchSyncStatus();
+    setSyncStatus(nextStatus);
+    notify('同期サーバーとの接続を解除しました。');
+  }
+
   async function handleSaveSyncConfig(baseUrl: string, token: string) {
     const nextStatus = await saveSyncConfig(baseUrl, token);
     setSyncStatus(nextStatus);
@@ -763,12 +797,16 @@ export function App() {
         {syncModalOpen && (
           <SyncSettingsModal
             syncStatus={syncStatus}
+            syncServerUrl={syncServerConfig.serverUrl}
+            hasSyncAccessKey={Boolean(syncServerConfig.accessKey)}
             autoSync={autoSync}
             isSyncing={isSyncing}
             onToggleAutoSync={(enabled) => {
               setAutoSync(enabled);
               localStorage.setItem('andiamo-auto-sync', String(enabled));
             }}
+            onSaveSyncServer={handleSaveSyncServer}
+            onDisconnectSyncServer={handleDisconnectSyncServer}
             onSaveConfig={handleSaveSyncConfig}
             onDisconnect={handleDisconnectSync}
             onSyncNow={() => runSync()}
@@ -1106,12 +1144,16 @@ export function App() {
       {syncModalOpen && (
         <SyncSettingsModal
           syncStatus={syncStatus}
+          syncServerUrl={syncServerConfig.serverUrl}
+          hasSyncAccessKey={Boolean(syncServerConfig.accessKey)}
           autoSync={autoSync}
           isSyncing={isSyncing}
           onToggleAutoSync={(enabled) => {
             setAutoSync(enabled);
             localStorage.setItem('andiamo-auto-sync', String(enabled));
           }}
+          onSaveSyncServer={handleSaveSyncServer}
+          onDisconnectSyncServer={handleDisconnectSyncServer}
           onSaveConfig={handleSaveSyncConfig}
           onDisconnect={handleDisconnectSync}
           onSyncNow={() => runSync()}

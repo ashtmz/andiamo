@@ -6,6 +6,7 @@ import {
   markGeoBackendUnavailable,
   shouldBypassGeoBackend,
 } from './clientGeo';
+import { buildApiHeaders, resolveApiUrl } from './syncEndpoint';
 
 export interface OsmPoi {
   id: string;
@@ -60,7 +61,10 @@ export async function fetchNearbyPois(
   });
 
   try {
-    const res = await fetch(`/api/geo/pois?${params.toString()}`, { signal });
+    const res = await fetch(resolveApiUrl(`/api/geo/pois?${params.toString()}`), {
+      signal,
+      headers: buildApiHeaders(),
+    });
     if (res.status === 404 || res.status === 405 || !isJsonResponse(res)) {
       markGeoBackendUnavailable();
       return fetchNearbyPoisDirect(lat, lng, radiusMeters, signal);
@@ -123,7 +127,10 @@ export async function fetchPoisInBounds(
   }
 
   try {
-    const res = await fetch(`/api/geo/pois?${params.toString()}`, { signal: opts.signal });
+    const res = await fetch(resolveApiUrl(`/api/geo/pois?${params.toString()}`), {
+      signal: opts.signal,
+      headers: buildApiHeaders(),
+    });
     if (res.status === 404 || res.status === 405 || !isJsonResponse(res)) {
       markGeoBackendUnavailable();
       return fetchPoisInBoundsDirect(bounds, opts.category || 'all', opts.signal);

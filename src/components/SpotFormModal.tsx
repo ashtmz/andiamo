@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import L from 'leaflet';
-import { MapPin, Repeat, Search, Star, X } from 'lucide-react';
+import { ExternalLink, MapPin, Repeat, Search, Star, X } from 'lucide-react';
 import {
   CATEGORIES,
   createId,
@@ -9,6 +9,11 @@ import {
   REVISIT_LABELS,
 } from '../lib/constants';
 import { reverseGeocode, searchPlaces, type GeoSearchResult } from '../lib/geocoding';
+import {
+  buildGoogleMapsSearchUrl,
+  parseGoogleMapsInput,
+  resolveGoogleMapsInput,
+} from '../lib/googleMaps';
 import { createDraftPinIcon } from '../lib/mapPin';
 import type {
   Community,
@@ -201,16 +206,51 @@ export function SpotFormModal({
   async function handleGeocodeSearch() {
     const query = (geoQuery || name || address || area).trim();
     if (!query) {
-      setGeoError('検索する地名や住所を入力してください。');
+      setGeoError('検索する地名や住所、または Google マップ URL を入力してください。');
       return;
     }
     setGeoLoading(true);
     setGeoError(null);
     try {
+      const gmapsParsed = parseGoogleMapsInput(query);
+      if (gmapsParsed) {
+        const resolved = await resolveGoogleMapsInput(query);
+        if (resolved?.needsFullUrlNotice) {
+          setGeoResults([]);
+          setGeoError(
+            '短縮 URL（maps.app.goo.gl）は静的公開版では展開できません。Google マップで開いた後の長い URL（https://www.google.com/maps/...）を貼り付けてください。',
+          );
+          return;
+        }
+        if (typeof resolved?.lat === 'number' && typeof resolved?.lng === 'number') {
+          setLatStr(resolved.lat.toFixed(6));
+          setLngStr(resolved.lng.toFixed(6));
+          if (!name.trim() && resolved.name) setName(resolved.name);
+          if (!url.trim() && resolved.canonicalUrl) setUrl(resolved.canonicalUrl);
+          setGeoResults([]);
+          setGeoError(null);
+          mapRef.current?.setView([resolved.lat, resolved.lng], 16);
+          void applyReverseAt(resolved.lat, resolved.lng);
+          return;
+        }
+        const fallbackQuery = resolved?.query || resolved?.name;
+        if (fallbackQuery) {
+          const results = await searchPlaces(fallbackQuery);
+          if (results.length === 1) {
+            applySearchResult(results[0]);
+            return;
+          }
+          if (results.length > 1) {
+            setGeoResults(results);
+            return;
+          }
+        }
+      }
+
       const results = await searchPlaces(query);
       if (results.length === 0) {
         setGeoResults([]);
-        setGeoError('一致する場所が見つかりませんでした。地図をクリックして位置を指定できます。');
+        setGeoError('一致する場所が見つかりませんでした。下のリンクから Google マップで確認するか、地図をクリックして位置を指定できます。');
         return;
       }
       if (results.length === 1) {
@@ -340,7 +380,7 @@ export function SpotFormModal({
                       void handleGeocodeSearch();
                     }
                   }}
-                  placeholder="地名・施設名で検索（空欄なら場所名を使用）"
+                  placeholder="地名・施設名、または Google マップ URL を貼り付け"
                 />
                 <button
                   type="button"
@@ -351,6 +391,23 @@ export function SpotFormModal({
                   <Search size={15} />
                   {geoLoading ? '検索中...' : '地図で検索'}
                 </button>
+              </div>
+
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 6 }}>
+                <span style={{ fontSize: '0.75rem', color: 'var(--text-light)' }}>
+                  Google マップの URL や「緯度, 経度」をそのまま貼り付けて「地図で検索」でも取り込めます。
+                </span>
+                <a
+                  href={buildGoogleMapsSearchUrl(
+                    parseGoogleMapsInput(geoQuery) ? name || area : geoQuery || name || area,
+                  )}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="gmaps-sub-link"
+                >
+                  <ExternalLink size={12} />
+                  Google マップで調べる
+                </a>
               </div>
 
               {geoResults.length > 0 && (

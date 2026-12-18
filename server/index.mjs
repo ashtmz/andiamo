@@ -18,6 +18,33 @@ const PROJECT_ROOT = path.resolve(__dirname, '..');
 const MAX_JSON_BYTES = 10 * 1024 * 1024;
 const MAX_PHOTO_BYTES = 25 * 1024 * 1024;
 
+const DEFAULT_CORS_ORIGINS = [
+  'https://ashtmz.github.io',
+  'http://localhost:5173',
+  'http://127.0.0.1:5173',
+  'http://127.0.0.1:4174',
+  'http://localhost:4174',
+];
+
+function parseCorsOrigins(raw) {
+  if (Array.isArray(raw)) {
+    return raw.map((o) => String(o).trim().replace(/\/+$/, '')).filter(Boolean);
+  }
+  if (typeof raw === 'string' && raw.trim()) {
+    return raw
+      .split(',')
+      .map((o) => o.trim().replace(/\/+$/, ''))
+      .filter(Boolean);
+  }
+  return DEFAULT_CORS_ORIGINS;
+}
+
+function isAccessKeyValid(provided, expected) {
+  const hashProvided = crypto.createHash('sha256').update(String(provided)).digest();
+  const hashExpected = crypto.createHash('sha256').update(String(expected)).digest();
+  return crypto.timingSafeEqual(hashProvided, hashExpected);
+}
+
 const ALLOWED_IMAGE_TYPES = new Map([
   ['image/jpeg', '.jpg'],
   ['image/jpg', '.jpg'],
@@ -105,7 +132,11 @@ export function createAppServer({
   configPath = path.join(PROJECT_ROOT, '.andiamo-sync.json'),
   distDir = path.join(PROJECT_ROOT, 'dist'),
   geoService = createGeoService(),
+  corsOrigins = process.env.ANDIAMO_CORS_ORIGINS,
+  accessKey = process.env.ANDIAMO_ACCESS_KEY || '',
 } = {}) {
+  const allowedOrigins = parseCorsOrigins(corsOrigins);
+  const expectedAccessKey = String(accessKey || '').trim();
   async function loadConfig() {
     try {
       const raw = await fs.readFile(configPath, 'utf8');
@@ -286,6 +317,34 @@ export function createAppServer({
       return;
     }
 
+    const requestOrigin = String(req.headers.origin || '').replace(/\/+$/, '');
+    if (requestOrigin) {
+      if (allowedOrigins.includes('*')) {
+        res.setHeader('Access-Control-Allow-Origin', '*');
+      } else if (allowedOrigins.includes(requestOrigin)) {
+        res.setHeader('Access-Control-Allow-Origin', requestOrigin);
+        res.setHeader('Vary', 'Origin');
+      }
+      res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS');
+      res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-Filename');
+      res.setHeader('Access-Control-Max-Age', '86400');
+    }
+
+    if (req.method === 'OPTIONS') {
+      res.writeHead(204);
+      res.end();
+      return;
+    }
+
+    if (expectedAccessKey) {
+      const authHeader = String(req.headers.authorization || '');
+      const match = /^Bearer\s+(.+)$/i.exec(authHeader);
+      if (!match || !isAccessKeyValid(match[1].trim(), expectedAccessKey)) {
+        sendError(res, 401, 'サーバーのアクセスキーが正しくありません。');
+        return;
+      }
+    }
+
     try {
       if (pathname === '/api/sync/status' && req.method === 'GET') {
         const status = await buildStatusResponse();
@@ -441,6 +500,13 @@ export function createAppServer({
         }
         const result = await geoService.reverseGeocode({ lat, lon });
         sendJson(res, 200, { result });
+        return;
+      }
+
+      if (pathname === '/api/geo/resolve-gmaps' && req.method === 'GET') {
+        const rawUrl = reqUrl.searchParams.get('url') || '';
+        const result = await geoService.resolveGoogleMapsShortUrl(rawUrl);
+        sendJson(res, 200, result);
         return;
       }
 

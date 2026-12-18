@@ -5,6 +5,7 @@ import {
   searchPlacesDirect,
   shouldBypassGeoBackend,
 } from './clientGeo';
+import { buildApiHeaders, resolveApiUrl } from './syncEndpoint';
 
 export interface GeoSearchResult {
   displayName: string;
@@ -56,8 +57,9 @@ export async function searchPlaces(
   }
 
   try {
-    const res = await fetch(`/api/geo/search?${params.toString()}`, {
+    const res = await fetch(resolveApiUrl(`/api/geo/search?${params.toString()}`), {
       signal: opts.signal,
+      headers: buildApiHeaders(),
     });
 
     if (res.status === 404 || res.status === 405 || !isJsonResponse(res)) {
@@ -95,7 +97,10 @@ export async function reverseGeocode(
       lat: String(lat),
       lon: String(lng),
     });
-    const res = await fetch(`/api/geo/reverse?${params.toString()}`, { signal });
+    const res = await fetch(resolveApiUrl(`/api/geo/reverse?${params.toString()}`), {
+      signal,
+      headers: buildApiHeaders(),
+    });
     if (res.status === 404 || res.status === 405 || !isJsonResponse(res)) {
       markGeoBackendUnavailable();
       return reverseGeocodeDirect(lat, lng, signal);

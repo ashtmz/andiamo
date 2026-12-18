@@ -2,6 +2,7 @@ import type { SpotCategory } from '../types';
 import { isStaticDeployment } from './constants';
 import type { GeoSearchResult, ReverseGeoResult } from './geocoding';
 import type { OsmPoi } from './overpass';
+import { hasRemoteSyncServer } from './syncEndpoint';
 
 const CACHE_TTL_MS = 5 * 60 * 1000;
 const MAX_CACHE_SIZE = 120;
@@ -9,11 +10,15 @@ const MAX_CACHE_SIZE = 120;
 let geoBackendUnavailable = false;
 
 export function shouldBypassGeoBackend(): boolean {
-  return geoBackendUnavailable || isStaticDeployment();
+  return geoBackendUnavailable || (isStaticDeployment() && !hasRemoteSyncServer());
 }
 
 export function markGeoBackendUnavailable(): void {
   geoBackendUnavailable = true;
+}
+
+export function resetGeoBackendAvailability(): void {
+  geoBackendUnavailable = false;
 }
 
 export function isAbortError(err: unknown): boolean {

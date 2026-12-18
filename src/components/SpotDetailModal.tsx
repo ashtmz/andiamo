@@ -9,8 +9,10 @@ import {
   ExternalLink,
   FolderOpen,
   MapPin,
+  Navigation,
   Plus,
   Repeat,
+  Search,
   Star,
   Trash2,
   Upload,
@@ -26,9 +28,15 @@ import {
   sortCommunitiesHierarchically,
   STATUS_LABELS,
 } from '../lib/constants';
+import {
+  buildGoogleMapsBusinessSearchUrl,
+  buildGoogleMapsDirectionsUrl,
+  buildGoogleMapsEmbedUrl,
+  buildGoogleMapsPinUrl,
+} from '../lib/googleMaps';
 import { deleteLocalPhoto, resizeImageFile, saveLocalPhoto } from '../lib/localDb';
 import { createSpotDivIcon } from '../lib/mapPin';
-import { getSpotRemotePhotoUrl, usePhotoSrc } from '../lib/photoUrl';
+import { usePhotoSrc, useRemotePhotoSrc } from '../lib/photoUrl';
 import type { CopySpotOptions } from '../lib/spotCopy';
 import { deletePhotoFromSpot, fetchSpotImages, uploadPhotoToSpot } from '../lib/syncService';
 import type {
@@ -157,6 +165,41 @@ function SpotLightbox({
   );
 }
 
+function RemoteSpotImageThumb({
+  entry,
+  onPick,
+}: {
+  entry: SpotDirectoryEntry;
+  onPick: (entry: SpotDirectoryEntry) => void;
+}) {
+  const src = useRemotePhotoSrc(entry.path, 512);
+  return (
+    <div
+      className="photo-thumb-card"
+      style={{ cursor: 'pointer' }}
+      onClick={() => onPick(entry)}
+      title={entry.name}
+    >
+      {src ? (
+        <img src={src} alt={entry.name} loading="lazy" />
+      ) : (
+        <div
+          style={{
+            width: '100%',
+            height: '100%',
+            display: 'grid',
+            placeItems: 'center',
+            color: 'var(--text-light)',
+            fontSize: '0.72rem',
+          }}
+        >
+          読込中...
+        </div>
+      )}
+    </div>
+  );
+}
+
 function SpotRemotePickerModal({
   onClose,
   onPick,
@@ -247,19 +290,7 @@ function SpotRemotePickerModal({
                     <span style={{ fontSize: '0.78rem' }}>{entry.name}</span>
                   </button>
                 ) : (
-                  <div
-                    key={entry.path}
-                    className="photo-thumb-card"
-                    style={{ cursor: 'pointer' }}
-                    onClick={() => onPick(entry)}
-                    title={entry.name}
-                  >
-                    <img
-                      src={getSpotRemotePhotoUrl(entry.path, 512)}
-                      alt={entry.name}
-                      loading="lazy"
-                    />
-                  </div>
+                  <RemoteSpotImageThumb key={entry.path} entry={entry} onPick={onPick} />
                 ),
               )}
             </div>
@@ -324,9 +355,17 @@ export function SpotDetailModal({
   // ミニ地図
   const miniMapContainerRef = useRef<HTMLDivElement | null>(null);
   const hasCoords = typeof spot.lat === 'number' && typeof spot.lng === 'number';
+  type DetailMapMode = 'osm' | 'gmaps_road' | 'gmaps_sat';
+  const [detailMapMode, setDetailMapMode] = useState<DetailMapMode>(() =>
+    hasCoords ? 'osm' : 'gmaps_road',
+  );
 
   useEffect(() => {
-    if (!hasCoords || !miniMapContainerRef.current) return;
+    setDetailMapMode(typeof spot.lat === 'number' && typeof spot.lng === 'number' ? 'osm' : 'gmaps_road');
+  }, [spot.id, spot.lat, spot.lng]);
+
+  useEffect(() => {
+    if (!hasCoords || detailMapMode !== 'osm' || !miniMapContainerRef.current) return;
     const map = L.map(miniMapContainerRef.current, {
       scrollWheelZoom: false,
       maxZoom: 21,
@@ -345,7 +384,18 @@ export function SpotDetailModal({
       clearTimeout(timer);
       map.remove();
     };
-  }, [hasCoords, spot.lat, spot.lng, spot.status]);
+  }, [hasCoords, detailMapMode, spot.lat, spot.lng, spot.status]);
+
+  const googleEmbedUrl =
+    detailMapMode !== 'osm'
+      ? buildGoogleMapsEmbedUrl({
+          lat: spot.lat,
+          lng: spot.lng,
+          query: [spot.name, spot.address || spot.area].filter(Boolean).join(' '),
+          mode: detailMapMode === 'gmaps_sat' ? 'satellite' : 'roadmap',
+          zoom: 16,
+        })
+      : null;
 
   function handleAddVisit(e: React.FormEvent) {
     e.preventDefault();
@@ -737,8 +787,8 @@ export function SpotDetailModal({
             </div>
           )}
 
-          {(spot.address || spot.url || hasCoords) && (
-            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, alignItems: 'center' }}>
+          {(spot.address || spot.url || hasCoords || spot.name.trim()) && (
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
               {spot.address && (
                 <span style={{ fontSize: '0.86rem', color: 'var(--text-muted)' }}>
                   住所: {spot.address}
@@ -756,21 +806,86 @@ export function SpotDetailModal({
                 </a>
               )}
               {hasCoords && (
-                <a
-                  href={`https://www.google.com/maps/search/?api=1&query=${spot.lat},${spot.lng}`}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="btn btn-secondary btn-sm"
-                >
-                  <MapPin size={13} />
-                  Googleマップで開く
-                </a>
+                <>
+                  <a
+                    href={buildGoogleMapsPinUrl(spot.lat!, spot.lng!)}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="btn btn-secondary btn-sm"
+                  >
+                    <MapPin size={13} />
+                    Googleマップで位置を開く
+                  </a>
+                  <a
+                    href={buildGoogleMapsDirectionsUrl(spot.lat!, spot.lng!)}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="btn btn-secondary btn-sm"
+                  >
+                    <Navigation size={13} />
+                    ルート案内
+                  </a>
+                </>
               )}
+              <a
+                href={buildGoogleMapsBusinessSearchUrl(spot.name, spot.area || spot.address)}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="btn btn-secondary btn-sm"
+              >
+                <Search size={13} />
+                Googleで店舗・クチコミ検索
+              </a>
             </div>
           )}
 
-          {hasCoords && (
-            <div className="mini-map-box" style={{ height: 190 }} ref={miniMapContainerRef} />
+          {(hasCoords || googleEmbedUrl) && (
+            <div className="detail-map-wrapper">
+              <div className="detail-map-tabs" role="tablist" aria-label="詳細地図の種類切り替え">
+                {hasCoords && (
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={detailMapMode === 'osm'}
+                    className={`detail-map-tab ${detailMapMode === 'osm' ? 'active' : ''}`}
+                    onClick={() => setDetailMapMode('osm')}
+                  >
+                    OSM地図
+                  </button>
+                )}
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={detailMapMode === 'gmaps_road'}
+                  className={`detail-map-tab ${detailMapMode === 'gmaps_road' ? 'active' : ''}`}
+                  onClick={() => setDetailMapMode('gmaps_road')}
+                >
+                  Googleマップ
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={detailMapMode === 'gmaps_sat'}
+                  className={`detail-map-tab ${detailMapMode === 'gmaps_sat' ? 'active' : ''}`}
+                  onClick={() => setDetailMapMode('gmaps_sat')}
+                >
+                  Google航空写真
+                </button>
+              </div>
+              {detailMapMode === 'osm' && hasCoords ? (
+                <div className="mini-map-box" style={{ height: 210 }} ref={miniMapContainerRef} />
+              ) : (
+                googleEmbedUrl && (
+                  <iframe
+                    className="mini-map-iframe"
+                    src={googleEmbedUrl}
+                    loading="lazy"
+                    referrerPolicy="no-referrer-when-downgrade"
+                    title={`${spot.name} の Google マップ プレビュー`}
+                  />
+                )
+              )}
+            </div>
           )}
 
           {/* 訪問記録 */}

@@ -612,4 +612,100 @@ describe('Creator Spot クライアントと同期サーバー', () => {
     const html = await res.text();
     assert.equal(html.includes('ANDIAMO_SPA'), true);
   });
+
+  it('Google マップ短縮 URL 展開 API が許可ドメインのみ展開し、不正 URL を拒否する', async () => {
+    const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'andiamo-gmaps-test-'));
+    tempDirs.push(tmpDir);
+
+    const gmapsGeo = createGeoService({
+      fetchImpl: async (url) => {
+        if (String(url).startsWith('https://maps.app.goo.gl/')) {
+          return {
+            ok: true,
+            status: 200,
+            url: 'https://www.google.com/maps/place/%E6%9D%B1%E4%BA%AC%E9%A7%85/@35.681236,139.767125,17z',
+            body: { cancel: async () => {} },
+          };
+        }
+        throw new Error(`unexpected fetch: ${url}`);
+      },
+    });
+
+    const appServer = createAppServer({
+      configPath: path.join(tmpDir, 'sync.json'),
+      geoService: gmapsGeo,
+    });
+    serversToClose.push(appServer);
+    const appOrigin = await listen(appServer);
+
+    const okRes = await fetch(
+      `${appOrigin}/api/geo/resolve-gmaps?url=${encodeURIComponent('https://maps.app.goo.gl/test123')}`,
+    );
+    assert.equal(okRes.status, 200);
+    const okJson = await okRes.json();
+    assert.match(okJson.expandedUrl, /35\.681236,139\.767125/);
+
+    const badLocalRes = await fetch(
+      `${appOrigin}/api/geo/resolve-gmaps?url=${encodeURIComponent('http://127.0.0.1:4174/api/sync/status')}`,
+    );
+    assert.equal(badLocalRes.status, 400);
+
+    const badHostRes = await fetch(
+      `${appOrigin}/api/geo/resolve-gmaps?url=${encodeURIComponent('https://example.com/maps')}`,
+    );
+    assert.equal(badHostRes.status, 400);
+  });
+
+  it('GitHub Pages からの CORS と任意アクセスキー認証が正しく機能する', async () => {
+    const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'andiamo-cors-test-'));
+    tempDirs.push(tmpDir);
+
+    const appServer = createAppServer({
+      configPath: path.join(tmpDir, 'sync.json'),
+      accessKey: 'secret-pass-123',
+    });
+    serversToClose.push(appServer);
+    const appOrigin = await listen(appServer);
+
+    // プリフライト OPTIONS は認証前でも許可オリジンなら 204 を返す
+    const preflightOk = await fetch(`${appOrigin}/api/sync/status`, {
+      method: 'OPTIONS',
+      headers: { Origin: 'https://ashtmz.github.io' },
+    });
+    assert.equal(preflightOk.status, 204);
+    assert.equal(preflightOk.headers.get('access-control-allow-origin'), 'https://ashtmz.github.io');
+    assert.match(preflightOk.headers.get('access-control-allow-headers') || '', /Authorization/i);
+
+    // 未許可オリジンには Access-Control-Allow-Origin を返さない
+    const preflightDenied = await fetch(`${appOrigin}/api/sync/status`, {
+      method: 'OPTIONS',
+      headers: { Origin: 'https://evil.example.com' },
+    });
+    assert.equal(preflightDenied.status, 204);
+    assert.equal(preflightDenied.headers.get('access-control-allow-origin'), null);
+
+    // アクセスキーなし・不一致は 401
+    const noAuthRes = await fetch(`${appOrigin}/api/sync/status`, {
+      headers: { Origin: 'https://ashtmz.github.io' },
+    });
+    assert.equal(noAuthRes.status, 401);
+
+    const wrongAuthRes = await fetch(`${appOrigin}/api/sync/status`, {
+      headers: {
+        Origin: 'https://ashtmz.github.io',
+        Authorization: 'Bearer wrong-key',
+      },
+    });
+    assert.equal(wrongAuthRes.status, 401);
+
+    // 正しい Bearer キーで 200 かつ CORS ヘッダー付きで返る
+    const okRes = await fetch(`${appOrigin}/api/sync/status`, {
+      headers: {
+        Origin: 'https://ashtmz.github.io',
+        Authorization: 'Bearer secret-pass-123',
+      },
+    });
+    assert.equal(okRes.status, 200);
+    assert.equal(okRes.headers.get('access-control-allow-origin'), 'https://ashtmz.github.io');
+  });
 });

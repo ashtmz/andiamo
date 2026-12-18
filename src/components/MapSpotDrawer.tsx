@@ -5,6 +5,7 @@ import {
   ChevronDown,
   ChevronUp,
   Compass,
+  ExternalLink,
   MapPin,
   Repeat,
   Star,
@@ -17,6 +18,7 @@ import {
   IMPORTANCE_OPTIONS,
   REVISIT_LABELS,
 } from '../lib/constants';
+import { buildGoogleMapsPinUrl } from '../lib/googleMaps';
 import type { OsmPoi } from '../lib/overpass';
 import type {
   Community,
@@ -234,9 +236,20 @@ export function MapSpotDrawer({
               )}
             </div>
             {draftCoords && (
-              <button type="button" className="btn btn-ghost btn-sm" onClick={onClearCoords}>
-                クリア
-              </button>
+              <>
+                <a
+                  href={buildGoogleMapsPinUrl(draftCoords.lat, draftCoords.lng)}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="btn btn-ghost btn-sm"
+                  title="この座標を Google マップで確認"
+                >
+                  <ExternalLink size={13} />
+                </a>
+                <button type="button" className="btn btn-ghost btn-sm" onClick={onClearCoords}>
+                  クリア
+                </button>
+              </>
             )}
           </div>
 

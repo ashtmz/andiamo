@@ -3,6 +3,8 @@ import L from 'leaflet';
 import {
   CheckCircle2,
   Compass,
+  ExternalLink,
+  Globe,
   LocateFixed,
   MapPin,
   Repeat,
@@ -26,6 +28,15 @@ import {
   searchPlaces,
   type GeoSearchResult,
 } from '../lib/geocoding';
+import {
+  buildGoogleMapsBusinessSearchUrl,
+  buildGoogleMapsEmbedUrl,
+  buildGoogleMapsPinUrl,
+  buildGoogleMapsSearchUrl,
+  parseGoogleMapsInput,
+  resolveGoogleMapsInput,
+  type GoogleSubMapMode,
+} from '../lib/googleMaps';
 import {
   createDraftPinIcon,
   createPoiDivIcon,
@@ -98,6 +109,12 @@ export function MapView({
   const [prefill, setPrefill] = useState<DrawerPrefill | null>(null);
   const [reverseLoading, setReverseLoading] = useState(false);
   const [overlappingItems, setOverlappingItems] = useState<MapClickableItem[]>([]);
+  const [showGoogleSubMap, setShowGoogleSubMap] = useState(false);
+  const [googleSubMapMode, setGoogleSubMapMode] = useState<GoogleSubMapMode>('roadmap');
+  const [mapCenter, setMapCenter] = useState<{ lat: number; lng: number }>({
+    lat: 35.6812,
+    lng: 139.7671,
+  });
 
   const mapContainerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<L.Map | null>(null);
@@ -259,6 +276,10 @@ export function MapView({
 
     map.on('click', (e: L.LeafletMouseEvent) => {
       openDraftRef.current(e.latlng.lat, e.latlng.lng);
+    });
+    map.on('moveend', () => {
+      const c = map.getCenter();
+      setMapCenter({ lat: c.lat, lng: c.lng });
     });
 
     mapRef.current = map;
@@ -552,6 +573,42 @@ export function MapView({
     setSearching(true);
     setSearchError(null);
     try {
+      const gmapsParsed = parseGoogleMapsInput(q);
+      if (gmapsParsed) {
+        const resolved = await resolveGoogleMapsInput(q);
+        if (resolved?.needsFullUrlNotice) {
+          setSearchResults([]);
+          setSearchError(
+            '短縮 URL（maps.app.goo.gl）は GitHub Pages などの静的版では展開できません。Google マップで開いた後の長い URL（https://www.google.com/maps/...）を貼り付けてください。',
+          );
+          return;
+        }
+        if (typeof resolved?.lat === 'number' && typeof resolved?.lng === 'number') {
+          setSearchResults([]);
+          setSearchError(null);
+          mapRef.current?.setView([resolved.lat, resolved.lng], 16, { animate: true });
+          openDraftAtCoords(resolved.lat, resolved.lng, {
+            name: resolved.name,
+            url: resolved.canonicalUrl,
+            replaceAll: Boolean(resolved.name || resolved.canonicalUrl),
+          });
+          return;
+        }
+        const fallbackQuery = resolved?.query || resolved?.name;
+        if (fallbackQuery) {
+          const center = mapRef.current?.getCenter();
+          const results = await searchPlaces(
+            fallbackQuery,
+            center ? { lat: center.lat, lng: center.lng } : undefined,
+          );
+          setSearchResults(results);
+          if (results.length === 0) {
+            setSearchError('Google マップ URL から座標を取得できませんでした。地図をクリックしてピンを置けます。');
+          }
+          return;
+        }
+      }
+
       const center = mapRef.current?.getCenter();
       const results = await searchPlaces(
         q,
@@ -559,7 +616,7 @@ export function MapView({
       );
       setSearchResults(results);
       if (results.length === 0) {
-        setSearchError('一致する場所が見つかりませんでした。地図を直接クリックしてピンを置けます。');
+        setSearchError('一致する場所が見つかりませんでした。下のリンクから Google マップで確認するか、URL を直接貼り付けできます。');
       }
     } catch {
       setSearchResults([]);
@@ -619,6 +676,24 @@ export function MapView({
     (s) => typeof s.lat !== 'number' || typeof s.lng !== 'number',
   ).length;
 
+  const isQueryGoogleUrl = Boolean(parseGoogleMapsInput(searchQuery));
+  const subMapLat = draftCoords?.lat ?? selectedSpot?.lat ?? mapCenter.lat;
+  const subMapLng = draftCoords?.lng ?? selectedSpot?.lng ?? mapCenter.lng;
+  const subMapLabel = draftCoords
+    ? '登録中の仮ピン'
+    : selectedSpot
+      ? selectedSpot.name
+      : '表示中の地図中心';
+  const subMapEmbedUrl = showGoogleSubMap
+    ? buildGoogleMapsEmbedUrl({
+        lat: subMapLat,
+        lng: subMapLng,
+        query: selectedSpot && typeof selectedSpot.lat !== 'number' ? selectedSpot.name : undefined,
+        mode: googleSubMapMode,
+        zoom: draftCoords || selectedSpot ? 17 : 15,
+      })
+    : null;
+
   return (
     <div className="map-view-container">
       <div className="map-overlay-controls">
@@ -637,7 +712,7 @@ export function MapView({
                   setSearchError(null);
                 }
               }}
-              placeholder="スポット・施設名・エリアを検索してピンを置く..."
+              placeholder="スポット検索、または Google マップ URL を貼り付け..."
             />
             {searchQuery && (
               <button
@@ -672,7 +747,18 @@ export function MapView({
           {searchError && (
             <div className="map-search-results">
               <div style={{ padding: '10px 12px', fontSize: '0.82rem', color: 'var(--danger)' }}>
-                {searchError}
+                <div>{searchError}</div>
+                {searchQuery.trim() && !isQueryGoogleUrl && (
+                  <a
+                    href={buildGoogleMapsSearchUrl(searchQuery, mapCenter)}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="gmaps-sub-link"
+                  >
+                    <ExternalLink size={13} />
+                    Google マップで「{searchQuery.trim()}」を調べる
+                  </a>
+                )}
               </div>
             </div>
           )}
@@ -693,6 +779,19 @@ export function MapView({
                   </div>
                 </button>
               ))}
+              {searchQuery.trim() && !isQueryGoogleUrl && (
+                <div className="map-search-gmaps-footer">
+                  <a
+                    href={buildGoogleMapsSearchUrl(searchQuery, mapCenter)}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="gmaps-sub-link"
+                  >
+                    <ExternalLink size={13} />
+                    Google マップでも「{searchQuery.trim()}」を確認する
+                  </a>
+                </div>
+              )}
             </div>
           )}
         </div>
@@ -774,6 +873,16 @@ export function MapView({
               非表示
             </button>
           )}
+
+          <button
+            type="button"
+            className={`stat-chip gmaps ${showGoogleSubMap ? 'active' : ''}`}
+            onClick={() => setShowGoogleSubMap((prev) => !prev)}
+            title="右下に Google マップをサブ表示して位置や周辺店舗名を確認"
+          >
+            <Globe size={13} />
+            Googleサブ地図
+          </button>
 
           {unmappedCount > 0 && (
             <span style={{ fontSize: '0.76rem', color: 'var(--text-light)', paddingRight: 4 }}>
@@ -1023,9 +1132,81 @@ export function MapView({
                   行った記録
                 </button>
               )}
+              <a
+                href={
+                  typeof selectedSpot.lat === 'number' && typeof selectedSpot.lng === 'number'
+                    ? buildGoogleMapsPinUrl(selectedSpot.lat, selectedSpot.lng)
+                    : buildGoogleMapsBusinessSearchUrl(selectedSpot.name, selectedSpot.area)
+                }
+                target="_blank"
+                rel="noopener noreferrer"
+                className="btn btn-ghost btn-sm"
+                title="Google マップで確認"
+              >
+                <ExternalLink size={13} />
+                Google
+              </a>
             </div>
           </div>
         </div>
+      )}
+
+      {showGoogleSubMap && subMapEmbedUrl && (
+        <aside
+          className={`google-submap-panel ${drawerOpen ? 'drawer-open' : ''}`}
+          aria-label="Google サブ地図"
+        >
+          <div className="google-submap-header">
+            <div style={{ minWidth: 0 }}>
+              <strong>Google サブ地図</strong>
+              <span>{subMapLabel}</span>
+            </div>
+            <div className="google-submap-actions">
+              <div className="google-submap-mode-group">
+                <button
+                  type="button"
+                  className={`google-submap-mode-btn ${googleSubMapMode === 'roadmap' ? 'active' : ''}`}
+                  onClick={() => setGoogleSubMapMode('roadmap')}
+                >
+                  地図
+                </button>
+                <button
+                  type="button"
+                  className={`google-submap-mode-btn ${googleSubMapMode === 'satellite' ? 'active' : ''}`}
+                  onClick={() => setGoogleSubMapMode('satellite')}
+                >
+                  航空写真
+                </button>
+              </div>
+              <a
+                href={buildGoogleMapsPinUrl(subMapLat, subMapLng)}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="btn btn-ghost btn-sm"
+                style={{ padding: 4 }}
+                title="Google マップで開く"
+              >
+                <ExternalLink size={14} />
+              </a>
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm"
+                style={{ padding: 4 }}
+                onClick={() => setShowGoogleSubMap(false)}
+                aria-label="Google サブ地図を閉じる"
+              >
+                <X size={14} />
+              </button>
+            </div>
+          </div>
+          <iframe
+            className="google-submap-iframe"
+            src={subMapEmbedUrl}
+            loading="lazy"
+            referrerPolicy="no-referrer-when-downgrade"
+            title="Google マップ サブ表示"
+          />
+        </aside>
       )}
     </div>
   );

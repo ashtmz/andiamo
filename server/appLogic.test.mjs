@@ -402,3 +402,93 @@ test('communityShare round-trips scoped communities and spots while isolating un
   assert.equal(routeInfo.slug, 'rootslug1234');
   assert.equal(routeInfo.sharePayload, encodedAsync);
 });
+
+test('googleMaps parses place URLs, pin coordinates, short URLs, raw coordinates, and builds embed URLs', async () => {
+  const {
+    buildGoogleMapsEmbedUrl,
+    parseGoogleMapsInput,
+  } = await importTsModule('src/lib/googleMaps.ts');
+
+  const placeUrl =
+    'https://www.google.com/maps/place/%E5%B5%90%E5%B1%B1%E6%B8%A1%E6%9C%88%E6%A9%8B/@35.011000,135.675000,16z/data=!3m1!4b1!4m6!3m5!1s0x0:0x0!8m2!3d35.012900!4d135.677700';
+  const parsedPlace = parseGoogleMapsInput(placeUrl);
+  assert.ok(parsedPlace);
+  assert.equal(parsedPlace.name, '嵐山渡月橋');
+  assert.equal(parsedPlace.lat, 35.0129);
+  assert.equal(parsedPlace.lng, 135.6777);
+  assert.equal(parsedPlace.isShortUrl, false);
+
+  const parsedAt = parseGoogleMapsInput('https://maps.google.com/maps/@35.681236,139.767125,15z');
+  assert.ok(parsedAt);
+  assert.equal(parsedAt.lat, 35.681236);
+  assert.equal(parsedAt.lng, 139.767125);
+
+  const parsedQuery = parseGoogleMapsInput('https://www.google.com/maps/search/?api=1&query=35.3088,139.5349');
+  assert.ok(parsedQuery);
+  assert.equal(parsedQuery.lat, 35.3088);
+  assert.equal(parsedQuery.lng, 139.5349);
+
+  const parsedRaw = parseGoogleMapsInput('35.6812, 139.7671');
+  assert.ok(parsedRaw);
+  assert.equal(parsedRaw.lat, 35.6812);
+  assert.equal(parsedRaw.lng, 139.7671);
+
+  const parsedShort = parseGoogleMapsInput('https://maps.app.goo.gl/AbCdEf123');
+  assert.ok(parsedShort);
+  assert.equal(parsedShort.isShortUrl, true);
+
+  assert.equal(parseGoogleMapsInput('https://example.com/cafe'), null);
+
+  const roadUrl = buildGoogleMapsEmbedUrl({ lat: 35.6812, lng: 139.7671, mode: 'roadmap' });
+  const satUrl = buildGoogleMapsEmbedUrl({ lat: 35.6812, lng: 139.7671, mode: 'satellite' });
+  assert.ok(roadUrl && roadUrl.includes('t=m') && roadUrl.includes('output=embed'));
+  assert.ok(satUrl && satUrl.includes('t=k') && satUrl.includes('output=embed'));
+  assert.equal(buildGoogleMapsEmbedUrl({ query: '   ' }), null);
+});
+
+test('syncEndpoint normalizes server URLs and builds Bearer auth headers safely', async () => {
+  const {
+    buildApiHeaders,
+    clearSyncServerConfig,
+    getSyncServerConfig,
+    normalizeSyncServerUrl,
+    resolveApiUrl,
+    saveSyncServerConfig,
+  } = await importTsModule('src/lib/syncEndpoint.ts');
+
+  assert.equal(
+    normalizeSyncServerUrl('https://my-mac.tail123.ts.net/api/sync/status?x=1#/c/abc'),
+    'https://my-mac.tail123.ts.net',
+  );
+  assert.equal(
+    normalizeSyncServerUrl('https://example.com/andiamo-api/'),
+    'https://example.com/andiamo-api',
+  );
+  assert.equal(normalizeSyncServerUrl('ftp://example.com'), '');
+
+  const store = new Map();
+  const origStorage = globalThis.localStorage;
+  globalThis.localStorage = {
+    getItem: (k) => (store.has(k) ? store.get(k) : null),
+    setItem: (k, v) => store.set(k, String(v)),
+    removeItem: (k) => store.delete(k),
+  };
+
+  try {
+    assert.deepEqual(getSyncServerConfig(), { serverUrl: '', accessKey: '' });
+    assert.equal(resolveApiUrl('/api/sync/status'), '/api/sync/status');
+
+    saveSyncServerConfig('https://my-mac.tail123.ts.net/', 'my-secret');
+    assert.equal(resolveApiUrl('/api/sync/data'), 'https://my-mac.tail123.ts.net/api/sync/data');
+    assert.deepEqual(buildApiHeaders({ 'X-Filename': 'a.jpg' }), {
+      'X-Filename': 'a.jpg',
+      Authorization: 'Bearer my-secret',
+    });
+
+    clearSyncServerConfig();
+    assert.equal(resolveApiUrl('/api/sync/data'), '/api/sync/data');
+    assert.deepEqual(buildApiHeaders(), {});
+  } finally {
+    globalThis.localStorage = origStorage;
+  }
+});

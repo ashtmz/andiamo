@@ -5,17 +5,23 @@ import {
   Download,
   HelpCircle,
   RefreshCw,
+  Server,
   Sparkles,
   Upload,
   X,
 } from 'lucide-react';
+import { isStaticDeployment } from '../lib/constants';
 import type { SyncStatus } from '../types';
 
 interface SyncSettingsModalProps {
   syncStatus: SyncStatus | null;
+  syncServerUrl: string;
+  hasSyncAccessKey: boolean;
   autoSync: boolean;
   isSyncing: boolean;
   onToggleAutoSync: (enabled: boolean) => void;
+  onSaveSyncServer: (serverUrl: string, accessKey: string) => Promise<void>;
+  onDisconnectSyncServer: () => Promise<void>;
   onSaveConfig: (baseUrl: string, token: string) => Promise<void>;
   onDisconnect: () => Promise<void>;
   onSyncNow: () => Promise<void>;
@@ -27,9 +33,13 @@ interface SyncSettingsModalProps {
 
 export function SyncSettingsModal({
   syncStatus,
+  syncServerUrl,
+  hasSyncAccessKey,
   autoSync,
   isSyncing,
   onToggleAutoSync,
+  onSaveSyncServer,
+  onDisconnectSyncServer,
   onSaveConfig,
   onDisconnect,
   onSyncNow,
@@ -38,6 +48,12 @@ export function SyncSettingsModal({
   onLoadSampleData,
   onClose,
 }: SyncSettingsModalProps) {
+  const [serverUrlInput, setServerUrlInput] = useState(syncServerUrl);
+  const [serverKeyInput, setServerKeyInput] = useState('');
+  const [savingServer, setSavingServer] = useState(false);
+  const [serverError, setServerError] = useState<string | null>(null);
+  const [showServerGuide, setShowServerGuide] = useState(false);
+
   const [baseUrl, setBaseUrl] = useState(syncStatus?.baseUrl || 'http://127.0.0.1:8787/api/v1');
   const [token, setToken] = useState('');
   const [saving, setSaving] = useState(false);
@@ -50,6 +66,34 @@ export function SyncSettingsModal({
     typeof expiresMs === 'number'
       ? Math.ceil((expiresMs - Date.now()) / (1000 * 60 * 60 * 24))
       : null;
+
+  async function handleConnectServer(e: React.FormEvent) {
+    e.preventDefault();
+    setServerError(null);
+    setSavingServer(true);
+    try {
+      await onSaveSyncServer(serverUrlInput, serverKeyInput);
+      setServerKeyInput('');
+    } catch (err) {
+      setServerError(err instanceof Error ? err.message : '同期サーバーへの接続に失敗しました。');
+    } finally {
+      setSavingServer(false);
+    }
+  }
+
+  async function handleDisconnectServer() {
+    setServerError(null);
+    setSavingServer(true);
+    try {
+      await onDisconnectSyncServer();
+      setServerUrlInput('');
+      setServerKeyInput('');
+    } catch (err) {
+      setServerError(err instanceof Error ? err.message : '同期サーバーの解除に失敗しました。');
+    } finally {
+      setSavingServer(false);
+    }
+  }
 
   async function handleConnect(e: React.FormEvent) {
     e.preventDefault();
@@ -78,26 +122,133 @@ export function SyncSettingsModal({
   }
 
   const isStatic = Boolean(syncStatus?.staticMode);
+  const showServerSection = isStatic || Boolean(syncServerUrl) || isStaticDeployment();
 
   return (
     <div className="modal-backdrop" onClick={onClose}>
       <div className="modal-panel" onClick={(e) => e.stopPropagation()}>
         <div className="modal-header">
-          <h2>{isStatic ? 'データ管理・バックアップ' : 'Creator Spot 連携・データ管理'}</h2>
+          <h2>
+            {isStatic && !syncServerUrl ? 'データ管理・サーバー接続' : 'Creator Spot 連携・データ管理'}
+          </h2>
           <button type="button" className="btn btn-ghost btn-sm" onClick={onClose} aria-label="閉じる">
             <X size={18} />
           </button>
         </div>
 
         <div className="modal-body">
+          {showServerSection && (
+            <div className="section-card">
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <h3 className="section-title">
+                  <Server size={16} />
+                  同期サーバー接続（Web から自宅サーバーへ保存）
+                </h3>
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm"
+                  onClick={() => setShowServerGuide((prev) => !prev)}
+                >
+                  <HelpCircle size={14} />
+                  公開手順
+                </button>
+              </div>
+
+              {showServerGuide && (
+                <div className="alert-banner info" style={{ lineHeight: 1.6 }}>
+                  <strong>GitHub Pages から自宅の Creator Spot へ保存するには：</strong>
+                  <ol style={{ margin: '6px 0 0 18px', padding: 0 }}>
+                    <li>
+                      自宅 PC でアクセスキー付きで Andiamo サーバーを起動します：
+                      <br />
+                      <code>ANDIAMO_ACCESS_KEY=任意のパスワード npm start</code>
+                    </li>
+                    <li>
+                      Tailscale Serve などでそのポート（<code>4174</code>）を HTTPS 公開し、表示された URL（例：
+                      <code>https://pc名.ネットワーク名.ts.net</code>）とアクセスキーを下に設定します。
+                    </li>
+                    <li>
+                      ※ HTTPS の Web ページから接続するため、接続先 URL も <code>https://</code> を使用してください。
+                    </li>
+                  </ol>
+                </div>
+              )}
+
+              {syncServerUrl ? (
+                <div className="alert-banner success" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+                  <div style={{ minWidth: 0 }}>
+                    <div style={{ fontWeight: 700, fontSize: '0.86rem' }}>
+                      同期サーバー指定中
+                    </div>
+                    <code style={{ fontSize: '0.78rem', wordBreak: 'break-all' }}>
+                      {syncServerUrl}
+                    </code>
+                  </div>
+                  <button
+                    type="button"
+                    className="btn btn-danger btn-sm"
+                    onClick={handleDisconnectServer}
+                    disabled={savingServer}
+                  >
+                    サーバー接続を解除
+                  </button>
+                </div>
+              ) : (
+                <p style={{ margin: 0, fontSize: '0.84rem', color: 'var(--text-muted)' }}>
+                  現在はブラウザ内（IndexedDB）のみに保存されています。下の欄に自宅などで稼働中の Andiamo サーバー URL を接続すると、Web 版からも Creator Spot へ直接保存・写真同期ができます。
+                </p>
+              )}
+
+              {serverError && <div className="alert-banner error">{serverError}</div>}
+
+              <form
+                onSubmit={handleConnectServer}
+                style={{ display: 'flex', flexDirection: 'column', gap: 10, marginTop: 2 }}
+              >
+                <div className="form-field">
+                  <label className="form-label" htmlFor="sync-server-url">
+                    Andiamo 同期サーバー URL
+                  </label>
+                  <input
+                    id="sync-server-url"
+                    className="field-input"
+                    value={serverUrlInput}
+                    onChange={(e) => setServerUrlInput(e.target.value)}
+                    placeholder="https://pc名.ネットワーク名.ts.net"
+                  />
+                </div>
+                <div className="form-field">
+                  <label className="form-label" htmlFor="sync-server-key">
+                    サーバーアクセスキー（設定している場合）
+                  </label>
+                  <input
+                    id="sync-server-key"
+                    type="password"
+                    className="field-input"
+                    value={serverKeyInput}
+                    onChange={(e) => setServerKeyInput(e.target.value)}
+                    placeholder={
+                      hasSyncAccessKey ? '設定済み（変更する場合のみ入力）' : 'ANDIAMO_ACCESS_KEY の値'
+                    }
+                  />
+                </div>
+                <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+                  <button type="submit" className="btn btn-primary btn-sm" disabled={savingServer}>
+                    {savingServer ? '接続確認中...' : '同期サーバーに接続'}
+                  </button>
+                </div>
+              </form>
+            </div>
+          )}
+
           {/* Creator Spot 接続ステータス */}
-          <div className="section-card">
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-              <h3 className="section-title">
-                <Cloud size={16} />
-                {isStatic ? 'ブラウザ保存モード（GitHub Pages / 静的公開）' : 'Creator Spot クラウド同期'}
-              </h3>
-              {!isStatic && (
+          {!isStatic && (
+            <div className="section-card">
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <h3 className="section-title">
+                  <Cloud size={16} />
+                  Creator Spot クラウド同期
+                </h3>
                 <button
                   type="button"
                   className="btn btn-ghost btn-sm"
@@ -106,18 +257,9 @@ export function SyncSettingsModal({
                   <HelpCircle size={14} />
                   設定手順
                 </button>
-              )}
-            </div>
-
-            {isStatic ? (
-              <div className="alert-banner info" style={{ lineHeight: 1.6 }}>
-                このページは GitHub Pages などの静的サイトとして動作しているため、データは端末のブラウザ（IndexedDB）に保存されます。
-                <br />
-                他端末とのデータ移行・バックアップには下の「JSON 書き出し／読み込み」をご利用ください。Creator Spot（NAS）との自動同期はローカル起動版（<code>Andiamo を開く.app</code> や <code>npm start</code>）から利用できます。
               </div>
-            ) : (
-              <>
-                {showGuide && (
+
+              {showGuide && (
               <div className="alert-banner info" style={{ lineHeight: 1.6 }}>
                 <strong>Creator Spot 側の準備手順：</strong>
                 <ol style={{ margin: '6px 0 0 18px', padding: 0 }}>
@@ -262,9 +404,8 @@ export function SyncSettingsModal({
                 </button>
               </div>
             </form>
-              </>
-            )}
-          </div>
+            </div>
+          )}
 
           {/* ローカルデータ管理 */}
           <div className="section-card">
