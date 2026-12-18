@@ -27,8 +27,15 @@ import {
   parseCommunitySlugFromLocation,
   resolveSpotCommunityId,
 } from './lib/constants';
-import { createEmptyData, loadLocalData, saveLocalData } from './lib/localDb';
+import { createEmptyData, cloneLocalPhotoBlob, loadLocalData, saveLocalData } from './lib/localDb';
 import { createSampleSpots } from './lib/sampleData';
+import {
+  cloneSpotForCommunity,
+  filterSpotsForCopy,
+  partitionDuplicateSpots,
+  type CopySpotOptions,
+  type SpotCopyFilter,
+} from './lib/spotCopy';
 import {
   getDefaultSortOrder,
   SORT_OPTIONS,
@@ -489,6 +496,94 @@ export function App() {
     notify('スポットを削除しました。');
   }
 
+  async function handleCopySpotToCommunity(
+    spot: Spot,
+    targetCommunityId: string,
+    options: CopySpotOptions = {},
+  ) {
+    if (!scopedCommunityIds.has(targetCommunityId)) return;
+    const cloned = await cloneSpotForCommunity(
+      spot,
+      targetCommunityId,
+      options,
+      cloneLocalPhotoBlob,
+    );
+    const nextData: AndiamoData = {
+      version: 1,
+      updatedAt: new Date().toISOString(),
+      communities: ensureCommunities(data.communities),
+      spots: [cloned, ...data.spots],
+    };
+    await persistAndMaybeSync(nextData);
+    const targetName = scopedCommunityMap.get(targetCommunityId)?.name || '別コミュニティ';
+    notify(`「${spot.name}」を「${targetName}」へコピーしました。`);
+  }
+
+  async function handleCopyCommunitySpots(
+    sourceCommunityId: string,
+    targetCommunityId: string,
+    filter: SpotCopyFilter,
+    options: CopySpotOptions = {},
+  ): Promise<{ copiedCount: number; skippedCount: number }> {
+    if (
+      sourceCommunityId === targetCommunityId ||
+      !scopedCommunityIds.has(sourceCommunityId) ||
+      !scopedCommunityIds.has(targetCommunityId)
+    ) {
+      return { copiedCount: 0, skippedCount: 0 };
+    }
+
+    const sourceSpots = scopedActiveSpots.filter(
+      (s) => resolveSpotCommunityId(s, allActiveCommunities) === sourceCommunityId,
+    );
+    const filteredSource = filterSpotsForCopy(sourceSpots, filter);
+    const targetSpots = scopedActiveSpots.filter(
+      (s) => resolveSpotCommunityId(s, allActiveCommunities) === targetCommunityId,
+    );
+
+    const { toCopy, skippedCount } = partitionDuplicateSpots(
+      filteredSource,
+      targetSpots,
+      options.skipDuplicates ?? true,
+    );
+
+    if (toCopy.length === 0) {
+      notify(
+        skippedCount > 0
+          ? `コピー対象のスポットはすでにコピー先に存在するためスキップしました（${skippedCount}件）。`
+          : 'コピー対象のスポットがありませんでした。',
+      );
+      return { copiedCount: 0, skippedCount };
+    }
+
+    const clonedSpots: Spot[] = [];
+    for (const spot of toCopy) {
+      const cloned = await cloneSpotForCommunity(
+        spot,
+        targetCommunityId,
+        options,
+        cloneLocalPhotoBlob,
+      );
+      clonedSpots.push(cloned);
+    }
+
+    const nextData: AndiamoData = {
+      version: 1,
+      updatedAt: new Date().toISOString(),
+      communities: ensureCommunities(data.communities),
+      spots: [...clonedSpots, ...data.spots],
+    };
+    await persistAndMaybeSync(nextData);
+
+    const sourceName = scopedCommunityMap.get(sourceCommunityId)?.name || '';
+    const targetName = scopedCommunityMap.get(targetCommunityId)?.name || '';
+    notify(
+      `「${sourceName}」から「${targetName}」へ ${clonedSpots.length} 件コピーしました${skippedCount > 0 ? `（重複 ${skippedCount} 件スキップ）` : ''}。`,
+    );
+
+    return { copiedCount: clonedSpots.length, skippedCount };
+  }
+
   async function handleSaveSyncConfig(baseUrl: string, token: string) {
     const nextStatus = await saveSyncConfig(baseUrl, token);
     setSyncStatus(nextStatus);
@@ -898,6 +993,8 @@ export function App() {
           community={scopedCommunityMap.get(
             resolveSpotCommunityId(detailSpot, allActiveCommunities),
           )}
+          communities={scopedCommunities}
+          scopedRootCommunityId={scopedRootCommunity?.id ?? null}
           syncStatus={syncStatus}
           initialOpenVisitForm={detailOpenVisitForm}
           onClose={() => {
@@ -912,6 +1009,7 @@ export function App() {
           }}
           onDelete={handleDeleteSpot}
           onUpdateSpot={handleUpdateSpot}
+          onCopyToCommunity={handleCopySpotToCommunity}
           onNotify={notify}
         />
       )}
@@ -920,11 +1018,13 @@ export function App() {
         <CommunityModal
           communities={scopedCommunities}
           scopedRootCommunity={scopedRootCommunity}
+          spots={scopedActiveSpots}
           spotCounts={spotCountsByCommunity}
           activeCommunityId={resolvedCommunityId}
           onSelectCommunity={handleSelectCommunity}
           onSaveCommunity={handleSaveCommunity}
           onDeleteCommunity={handleDeleteCommunity}
+          onCopyCommunitySpots={handleCopyCommunitySpots}
           onCopyUrl={(comm) => void handleCopyCommunityUrl(comm)}
           onClose={() => setCommunityModalOpen(false)}
         />

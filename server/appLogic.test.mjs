@@ -189,3 +189,102 @@ test('public/404.html converts /c/<slug> direct paths to hash URLs without losin
   const base = (match[1] || '').replace(/\/$/, '') + '/';
   assert.equal(`${base}#/c/${match[2]}`, '/andiamo/#/c/abc123def456');
 });
+
+test('cloneSpotForCommunity preserves classifications, protects NAS photos, and supports excluding visits/photos', async () => {
+  const { cloneSpotForCommunity } = await importTsModule('src/lib/spotCopy.ts');
+
+  const source = makeSpot({
+    id: 'spot_orig',
+    communityId: 'comm_a',
+    name: '京都カフェ',
+    status: 'visited',
+    importance: 'high',
+    isFrequent: true,
+    tags: ['カフェ', '京都'],
+    visits: [
+      {
+        id: 'visit_orig',
+        date: '2026-10-18',
+        rating: 5,
+        memo: '最高',
+        revisitIntent: 'definitely',
+        createdAt: '2026-10-18T00:00:00.000Z',
+      },
+    ],
+    photos: [
+      {
+        id: 'p_nas',
+        source: 'spot_upload',
+        spotPath: '/photos/p1.jpg',
+        localKey: 'local_1',
+        filename: 'p1.jpg',
+        createdAt: '2026-10-18T00:00:00.000Z',
+      },
+      {
+        id: 'p_local',
+        source: 'local',
+        localKey: 'local_2',
+        filename: 'p2.jpg',
+        createdAt: '2026-10-18T00:00:00.000Z',
+      },
+    ],
+    deletedAt: '2026-11-01T00:00:00.000Z',
+  });
+
+  const clonedFull = await cloneSpotForCommunity(
+    source,
+    'comm_b',
+    { includeVisits: true, includePhotos: true },
+    async (key) => `${key}_cloned`,
+  );
+
+  assert.notEqual(clonedFull.id, source.id);
+  assert.equal(clonedFull.communityId, 'comm_b');
+  assert.equal(clonedFull.status, 'visited');
+  assert.equal(clonedFull.importance, 'high');
+  assert.equal(clonedFull.isFrequent, true);
+  assert.equal(clonedFull.deletedAt, undefined);
+  assert.equal(clonedFull.visits.length, 1);
+  assert.notEqual(clonedFull.visits[0].id, 'visit_orig');
+  assert.equal(clonedFull.photos.length, 2);
+  // 元スポットのアップロード写真がコピー先削除で消されないよう spot_existing に変換される
+  assert.equal(clonedFull.photos[0].source, 'spot_existing');
+  assert.equal(clonedFull.photos[0].localKey, 'local_1_cloned');
+  assert.equal(clonedFull.photos[1].source, 'local');
+  assert.equal(clonedFull.photos[1].localKey, 'local_2_cloned');
+
+  const clonedWantOnly = await cloneSpotForCommunity(
+    source,
+    'comm_c',
+    { includeVisits: false, includePhotos: false },
+  );
+  assert.equal(clonedWantOnly.status, 'want');
+  assert.equal(clonedWantOnly.priority, 'high');
+  assert.deepEqual(clonedWantOnly.visits, []);
+  assert.deepEqual(clonedWantOnly.photos, []);
+});
+
+test('filterSpotsForCopy and partitionDuplicateSpots filter and deduplicate accurately', async () => {
+  const { filterSpotsForCopy, partitionDuplicateSpots } = await importTsModule('src/lib/spotCopy.ts');
+
+  const spots = [
+    makeSpot({ id: '1', name: 'A店', status: 'want', importance: 'high', isFrequent: true }),
+    makeSpot({ id: '2', name: 'B公園', status: 'visited', importance: 'medium', isFrequent: false }),
+    makeSpot({ id: '3', name: 'C神社', status: 'visited', importance: 'low', isFrequent: true }),
+  ];
+
+  assert.deepEqual(filterSpotsForCopy(spots, 'all').map((s) => s.id), ['1', '2', '3']);
+  assert.deepEqual(filterSpotsForCopy(spots, 'want').map((s) => s.id), ['1']);
+  assert.deepEqual(filterSpotsForCopy(spots, 'visited').map((s) => s.id), ['2', '3']);
+  assert.deepEqual(filterSpotsForCopy(spots, 'frequent').map((s) => s.id), ['1', '3']);
+  assert.deepEqual(filterSpotsForCopy(spots, 'importance_high').map((s) => s.id), ['1']);
+
+  const target = [makeSpot({ id: 't1', name: ' b公園 ' })];
+  const skipped = partitionDuplicateSpots(spots, target, true);
+  assert.deepEqual(skipped.toCopy.map((s) => s.id), ['1', '3']);
+  assert.equal(skipped.skippedCount, 1);
+
+  const notSkipped = partitionDuplicateSpots(spots, target, false);
+  assert.equal(notSkipped.toCopy.length, 3);
+  assert.equal(notSkipped.skippedCount, 0);
+});

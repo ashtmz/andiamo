@@ -1,9 +1,10 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import L from 'leaflet';
 import {
   Bookmark,
   Camera,
   CheckCircle2,
+  Copy,
   Edit3,
   ExternalLink,
   FolderOpen,
@@ -22,11 +23,13 @@ import {
   IMPORTANCE_MAP,
   IMPORTANCE_OPTIONS,
   REVISIT_LABELS,
+  sortCommunitiesHierarchically,
   STATUS_LABELS,
 } from '../lib/constants';
 import { deleteLocalPhoto, resizeImageFile, saveLocalPhoto } from '../lib/localDb';
 import { createSpotDivIcon } from '../lib/mapPin';
 import { getSpotRemotePhotoUrl, usePhotoSrc } from '../lib/photoUrl';
+import type { CopySpotOptions } from '../lib/spotCopy';
 import { deletePhotoFromSpot, fetchSpotImages, uploadPhotoToSpot } from '../lib/syncService';
 import type {
   Community,
@@ -42,12 +45,19 @@ import { CategoryIcon } from './CategoryIcon';
 interface SpotDetailModalProps {
   spot: Spot;
   community?: Community;
+  communities: Community[];
+  scopedRootCommunityId?: string | null;
   syncStatus: SyncStatus | null;
   initialOpenVisitForm?: boolean;
   onClose: () => void;
   onEdit: (spot: Spot) => void;
   onDelete: (spotId: string) => void;
   onUpdateSpot: (updated: Spot) => void;
+  onCopyToCommunity: (
+    spot: Spot,
+    targetCommunityId: string,
+    options: CopySpotOptions,
+  ) => Promise<void>;
   onNotify: (msg: string, isError?: boolean) => void;
 }
 
@@ -263,16 +273,40 @@ function SpotRemotePickerModal({
 export function SpotDetailModal({
   spot,
   community,
+  communities,
+  scopedRootCommunityId = null,
   syncStatus,
   initialOpenVisitForm = false,
   onClose,
   onEdit,
   onDelete,
   onUpdateSpot,
+  onCopyToCommunity,
   onNotify,
 }: SpotDetailModalProps) {
   const category = CATEGORY_MAP[spot.category] || CATEGORY_MAP.other;
   const [confirmDelete, setConfirmDelete] = useState(false);
+
+  const targetCommunities = useMemo(
+    () =>
+      sortCommunitiesHierarchically(communities, scopedRootCommunityId).filter(
+        ({ community: c }) => c.id !== community?.id,
+      ),
+    [communities, scopedRootCommunityId, community?.id],
+  );
+  const [showCopyPanel, setShowCopyPanel] = useState(false);
+  const [copyTargetId, setCopyTargetId] = useState('');
+  const [copyIncludeVisits, setCopyIncludeVisits] = useState(true);
+  const [copyIncludePhotos, setCopyIncludePhotos] = useState(true);
+  const [copying, setCopying] = useState(false);
+
+  useEffect(() => {
+    if (targetCommunities.length === 0) {
+      setCopyTargetId('');
+    } else if (!targetCommunities.some(({ community: c }) => c.id === copyTargetId)) {
+      setCopyTargetId(targetCommunities[0].community.id);
+    }
+  }, [targetCommunities, copyTargetId]);
 
   // 訪問記録フォーム
   const [showVisitForm, setShowVisitForm] = useState(initialOpenVisitForm);
@@ -605,7 +639,94 @@ export function SpotDetailModal({
                 ))}
               </select>
             </label>
+
+            {targetCommunities.length > 0 && (
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                onClick={() => setShowCopyPanel((prev) => !prev)}
+              >
+                <Copy size={14} />
+                他のコミュニティへコピー
+              </button>
+            )}
           </div>
+
+          {showCopyPanel && targetCommunities.length > 0 && (
+            <div className="detail-copy-panel">
+              <div style={{ fontSize: '0.84rem', fontWeight: 700, color: 'var(--text-main)' }}>
+                別のコミュニティへこのスポットをコピー
+              </div>
+              <div className="public-url-row">
+                <select
+                  className="field-select"
+                  style={{ flex: '1 1 220px' }}
+                  value={copyTargetId}
+                  onChange={(e) => setCopyTargetId(e.target.value)}
+                  aria-label="コピー先コミュニティ"
+                >
+                  {targetCommunities.map(({ community: c, depth }) => (
+                    <option key={c.id} value={c.id}>
+                      {'　'.repeat(depth)}
+                      {depth > 0 ? '↳ ' : ''}
+                      {c.name}
+                    </option>
+                  ))}
+                </select>
+                <button
+                  type="button"
+                  className="btn btn-primary btn-sm"
+                  disabled={copying || !copyTargetId}
+                  onClick={async () => {
+                    if (!copyTargetId) return;
+                    setCopying(true);
+                    try {
+                      await onCopyToCommunity(spot, copyTargetId, {
+                        includeVisits: copyIncludeVisits,
+                        includePhotos: copyIncludePhotos,
+                      });
+                      setShowCopyPanel(false);
+                    } finally {
+                      setCopying(false);
+                    }
+                  }}
+                >
+                  {copying ? 'コピー中...' : 'コピーを実行'}
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm"
+                  onClick={() => setShowCopyPanel(false)}
+                >
+                  キャンセル
+                </button>
+              </div>
+              {(spot.visits.length > 0 || spot.photos.length > 0) && (
+                <div className="copy-options-row">
+                  {spot.visits.length > 0 && (
+                    <label>
+                      <input
+                        type="checkbox"
+                        checked={copyIncludeVisits}
+                        onChange={(e) => setCopyIncludeVisits(e.target.checked)}
+                      />
+                      訪問記録（{spot.visits.length}件）も含める
+                    </label>
+                  )}
+                  {spot.photos.length > 0 && (
+                    <label>
+                      <input
+                        type="checkbox"
+                        checked={copyIncludePhotos}
+                        onChange={(e) => setCopyIncludePhotos(e.target.checked)}
+                      />
+                      写真（{spot.photos.length}枚）も含める
+                    </label>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
 
           {spot.memo && (
             <div className="section-card" style={{ background: '#ffffff' }}>

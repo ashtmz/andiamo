@@ -1,6 +1,9 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
+  ArrowRightLeft,
   Check,
+  ChevronDown,
+  ChevronUp,
   Copy,
   CornerDownRight,
   Edit3,
@@ -23,19 +26,33 @@ import {
   MAP_STYLE_MAP,
   MAP_STYLES,
   normalizePublicBaseUrl,
+  resolveSpotCommunityId,
   savePublicBaseUrl,
   sortCommunitiesHierarchically,
 } from '../lib/constants';
-import type { Community, MapStyleId } from '../types';
+import {
+  filterSpotsForCopy,
+  partitionDuplicateSpots,
+  type CopySpotOptions,
+  type SpotCopyFilter,
+} from '../lib/spotCopy';
+import type { Community, MapStyleId, Spot } from '../types';
 
 interface CommunityModalProps {
   communities: Community[];
   scopedRootCommunity: Community | null;
+  spots: Spot[];
   spotCounts: Record<string, number>;
   activeCommunityId: 'all' | string;
   onSelectCommunity: (id: string) => void;
   onSaveCommunity: (community: Community) => Promise<void> | void;
   onDeleteCommunity: (communityId: string) => Promise<void> | void;
+  onCopyCommunitySpots: (
+    sourceCommunityId: string,
+    targetCommunityId: string,
+    filter: SpotCopyFilter,
+    options: CopySpotOptions,
+  ) => Promise<{ copiedCount: number; skippedCount: number }>;
   onCopyUrl: (community: Community) => void;
   onClose: () => void;
 }
@@ -43,11 +60,13 @@ interface CommunityModalProps {
 export function CommunityModal({
   communities,
   scopedRootCommunity,
+  spots,
   spotCounts,
   activeCommunityId,
   onSelectCommunity,
   onSaveCommunity,
   onDeleteCommunity,
+  onCopyCommunitySpots,
   onCopyUrl,
   onClose,
 }: CommunityModalProps) {
@@ -96,6 +115,76 @@ export function CommunityModal({
     () => sortCommunitiesHierarchically(communities, scopedRootCommunity?.id ?? null),
     [communities, scopedRootCommunity?.id],
   );
+
+  // コミュニティ間の一括コピー状態
+  const [showCopySection, setShowCopySection] = useState(false);
+  const [copySourceId, setCopySourceId] = useState<string>(() =>
+    activeCommunityId !== 'all' && communities.some((c) => c.id === activeCommunityId)
+      ? activeCommunityId
+      : communities[0]?.id || '',
+  );
+  const [copyTargetId, setCopyTargetId] = useState<string>(() => {
+    const src =
+      activeCommunityId !== 'all' && communities.some((c) => c.id === activeCommunityId)
+        ? activeCommunityId
+        : communities[0]?.id || '';
+    return communities.find((c) => c.id !== src)?.id || '';
+  });
+  const [copyFilter, setCopyFilter] = useState<SpotCopyFilter>('all');
+  const [skipDuplicates, setSkipDuplicates] = useState(true);
+  const [copyIncludeVisits, setCopyIncludeVisits] = useState(true);
+  const [copyIncludePhotos, setCopyIncludePhotos] = useState(true);
+  const [bulkCopying, setBulkCopying] = useState(false);
+
+  useEffect(() => {
+    if (communities.length === 0) return;
+    let nextSource = copySourceId;
+    if (!communities.some((c) => c.id === nextSource)) {
+      nextSource = communities[0].id;
+      setCopySourceId(nextSource);
+    }
+    if (!communities.some((c) => c.id === copyTargetId && c.id !== nextSource)) {
+      const alt = communities.find((c) => c.id !== nextSource)?.id || '';
+      if (alt !== copyTargetId) setCopyTargetId(alt);
+    }
+  }, [communities, copySourceId, copyTargetId]);
+
+  const copyPreview = useMemo(() => {
+    if (!copySourceId || !copyTargetId || copySourceId === copyTargetId) {
+      return { filteredCount: 0, toCopyCount: 0, skippedCount: 0 };
+    }
+    const sourceSpots = spots.filter(
+      (s) => resolveSpotCommunityId(s, communities) === copySourceId,
+    );
+    const filtered = filterSpotsForCopy(sourceSpots, copyFilter);
+    const targetSpots = spots.filter(
+      (s) => resolveSpotCommunityId(s, communities) === copyTargetId,
+    );
+    const { toCopy, skippedCount } = partitionDuplicateSpots(
+      filtered,
+      targetSpots,
+      skipDuplicates,
+    );
+    return {
+      filteredCount: filtered.length,
+      toCopyCount: toCopy.length,
+      skippedCount,
+    };
+  }, [spots, communities, copySourceId, copyTargetId, copyFilter, skipDuplicates]);
+
+  async function handleBulkCopy() {
+    if (!copySourceId || !copyTargetId || copySourceId === copyTargetId) return;
+    setBulkCopying(true);
+    try {
+      await onCopyCommunitySpots(copySourceId, copyTargetId, copyFilter, {
+        skipDuplicates,
+        includeVisits: copyIncludeVisits,
+        includePhotos: copyIncludePhotos,
+      });
+    } finally {
+      setBulkCopying(false);
+    }
+  }
 
   const parentCandidates = useMemo(() => {
     if (!editingId) return hierarchical;
@@ -359,6 +448,147 @@ export function CommunityModal({
               })}
             </div>
           </div>
+
+          {communities.length > 1 && (
+            <div className="section-card">
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <h3 className="section-title">
+                  <ArrowRightLeft size={16} />
+                  他のコミュニティへスポットをコピー
+                </h3>
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  onClick={() => setShowCopySection((prev) => !prev)}
+                >
+                  {showCopySection ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
+                  {showCopySection ? '閉じる' : '開く'}
+                </button>
+              </div>
+
+              {showCopySection && (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+                  <div className="form-grid">
+                    <div className="form-field">
+                      <label className="form-label" htmlFor="copy-source-comm">
+                        コピー元コミュニティ
+                      </label>
+                      <select
+                        id="copy-source-comm"
+                        className="field-select"
+                        value={copySourceId}
+                        onChange={(e) => {
+                          const nextSrc = e.target.value;
+                          setCopySourceId(nextSrc);
+                          if (nextSrc === copyTargetId) {
+                            const alt = communities.find((c) => c.id !== nextSrc)?.id || '';
+                            setCopyTargetId(alt);
+                          }
+                        }}
+                      >
+                        {hierarchical.map(({ community: c, depth }) => (
+                          <option key={c.id} value={c.id}>
+                            {'　'.repeat(depth)}
+                            {depth > 0 ? '↳ ' : ''}
+                            {c.name}（{spotCounts[c.id] || 0}件）
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div className="form-field">
+                      <label className="form-label" htmlFor="copy-target-comm">
+                        コピー先コミュニティ
+                      </label>
+                      <select
+                        id="copy-target-comm"
+                        className="field-select"
+                        value={copyTargetId}
+                        onChange={(e) => setCopyTargetId(e.target.value)}
+                      >
+                        {hierarchical.map(({ community: c, depth }) => (
+                          <option key={c.id} value={c.id} disabled={c.id === copySourceId}>
+                            {'　'.repeat(depth)}
+                            {depth > 0 ? '↳ ' : ''}
+                            {c.name}（{spotCounts[c.id] || 0}件）
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div className="form-field full">
+                      <label className="form-label" htmlFor="copy-filter-select">
+                        コピー対象の絞り込み
+                      </label>
+                      <select
+                        id="copy-filter-select"
+                        className="field-select"
+                        value={copyFilter}
+                        onChange={(e) => setCopyFilter(e.target.value as SpotCopyFilter)}
+                      >
+                        <option value="all">すべてのスポット</option>
+                        <option value="want">「行きたい」スポットのみ</option>
+                        <option value="visited">「行った」スポットのみ</option>
+                        <option value="frequent">「よく行く」スポットのみ</option>
+                        <option value="importance_high">「重要度：高」のスポットのみ</option>
+                      </select>
+                    </div>
+                  </div>
+
+                  <div className="copy-options-row">
+                    <label>
+                      <input
+                        type="checkbox"
+                        checked={skipDuplicates}
+                        onChange={(e) => setSkipDuplicates(e.target.checked)}
+                      />
+                      コピー先に同名スポットがあればスキップ
+                    </label>
+                    <label>
+                      <input
+                        type="checkbox"
+                        checked={copyIncludeVisits}
+                        onChange={(e) => setCopyIncludeVisits(e.target.checked)}
+                      />
+                      訪問記録もコピー
+                    </label>
+                    <label>
+                      <input
+                        type="checkbox"
+                        checked={copyIncludePhotos}
+                        onChange={(e) => setCopyIncludePhotos(e.target.checked)}
+                      />
+                      写真もコピー
+                    </label>
+                  </div>
+
+                  <div className="copy-summary-bar">
+                    <span style={{ fontSize: '0.82rem', color: 'var(--text-muted)' }}>
+                      対象 {copyPreview.filteredCount} 件 → コピー予定{' '}
+                      <strong>{copyPreview.toCopyCount} 件</strong>
+                      {copyPreview.skippedCount > 0 &&
+                        `（重複スキップ ${copyPreview.skippedCount} 件）`}
+                    </span>
+                    <button
+                      type="button"
+                      className="btn btn-primary btn-sm"
+                      disabled={
+                        bulkCopying ||
+                        copyPreview.toCopyCount === 0 ||
+                        !copySourceId ||
+                        !copyTargetId ||
+                        copySourceId === copyTargetId
+                      }
+                      onClick={() => void handleBulkCopy()}
+                    >
+                      <Copy size={14} />
+                      {bulkCopying ? 'コピー中...' : `${copyPreview.toCopyCount} 件をコピー`}
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
 
           {/* 作成・編集フォーム */}
           <form onSubmit={handleSubmit} className="section-card">
