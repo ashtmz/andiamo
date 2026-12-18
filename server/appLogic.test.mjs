@@ -288,3 +288,117 @@ test('filterSpotsForCopy and partitionDuplicateSpots filter and deduplicate accu
   assert.equal(notSkipped.toCopy.length, 3);
   assert.equal(notSkipped.skippedCount, 0);
 });
+
+test('communityShare round-trips scoped communities and spots while isolating unrelated communities and sanitizing URLs', async () => {
+  const {
+    decodeCommunitySharePayload,
+    encodeCommunitySharePayload,
+    encodeCommunitySharePayloadSync,
+  } = await importTsModule('src/lib/communityShare.ts');
+  const { buildCommunityUrl, parseCommunityRouteFromLocation } = await importTsModule(
+    'src/lib/constants.ts',
+  );
+
+  const communities = [
+    {
+      id: 'comm_root',
+      slug: 'rootslug1234',
+      name: '旅行サークル',
+      description: '共有グループ',
+      color: '#2563eb',
+      mapStyle: 'outdoor',
+      createdAt: '2026-01-01T00:00:00.000Z',
+      updatedAt: '2026-01-01T00:00:00.000Z',
+    },
+    {
+      id: 'comm_child',
+      slug: 'childslug123',
+      parentId: 'comm_root',
+      name: 'カフェ班',
+      color: '#059669',
+      mapStyle: 'minimal',
+      createdAt: '2026-01-02T00:00:00.000Z',
+      updatedAt: '2026-01-02T00:00:00.000Z',
+    },
+    {
+      id: 'comm_other',
+      slug: 'otherslug123',
+      name: '個人メモ（非共有）',
+      color: '#0d9488',
+      mapStyle: 'standard',
+      createdAt: '2026-01-01T00:00:00.000Z',
+      updatedAt: '2026-01-01T00:00:00.000Z',
+    },
+  ];
+
+  const spots = [
+    makeSpot({
+      id: 'sp_1',
+      communityId: 'comm_root',
+      name: '富士山展望台',
+      status: 'visited',
+      category: 'scenic',
+      importance: 'high',
+      isFrequent: true,
+      lat: 35.4,
+      lng: 138.8,
+      url: 'https://example.com/fuji',
+      tags: ['絶景', '静岡'],
+      visits: [
+        {
+          id: 'v_1',
+          date: '2026-10-10',
+          rating: 5,
+          memo: '快晴',
+          revisitIntent: 'definitely',
+          createdAt: '2026-10-10T00:00:00.000Z',
+        },
+      ],
+    }),
+    makeSpot({
+      id: 'sp_child',
+      communityId: 'comm_child',
+      name: '清澄白河カフェ',
+      url: 'javascript:alert(1)',
+    }),
+    makeSpot({
+      id: 'sp_private',
+      communityId: 'comm_other',
+      name: '非公開スポット',
+    }),
+  ];
+
+  const encodedAsync = await encodeCommunitySharePayload('comm_root', communities, spots);
+  const encodedSync = encodeCommunitySharePayloadSync('comm_root', communities, spots);
+  assert.ok(encodedAsync.startsWith('z.') || encodedAsync.startsWith('u.'));
+  assert.ok(encodedSync.startsWith('u.'));
+
+  const decoded = await decodeCommunitySharePayload(encodedAsync);
+  assert.ok(decoded);
+  assert.deepEqual(
+    decoded.communities.map((c) => c.id),
+    ['comm_root', 'comm_child'],
+  );
+  assert.deepEqual(
+    decoded.spots.map((s) => s.id),
+    ['sp_1', 'sp_child'],
+  );
+  assert.equal(decoded.spots[0].importance, 'high');
+  assert.equal(decoded.spots[0].isFrequent, true);
+  assert.equal(decoded.spots[0].url, 'https://example.com/fuji');
+  assert.equal(decoded.spots[1].url, undefined);
+
+  assert.equal(await decodeCommunitySharePayload('z.corrupted_data!!!'), null);
+  assert.equal(await decodeCommunitySharePayload('invalid'), null);
+
+  const shareUrl = buildCommunityUrl('rootslug1234', 'https://ashtmz.github.io/andiamo/', encodedAsync);
+  assert.ok(shareUrl.startsWith('https://ashtmz.github.io/andiamo/#/c/rootslug1234?d='));
+  const parsedUrl = new URL(shareUrl);
+  const routeInfo = parseCommunityRouteFromLocation({
+    pathname: parsedUrl.pathname,
+    hash: parsedUrl.hash,
+    search: parsedUrl.search,
+  });
+  assert.equal(routeInfo.slug, 'rootslug1234');
+  assert.equal(routeInfo.sharePayload, encodedAsync);
+});

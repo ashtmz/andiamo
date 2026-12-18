@@ -14,7 +14,6 @@ import {
   X,
 } from 'lucide-react';
 import {
-  buildCommunityUrl,
   COMMUNITY_COLORS,
   createCommunitySlug,
   createId,
@@ -53,6 +52,7 @@ interface CommunityModalProps {
     filter: SpotCopyFilter,
     options: CopySpotOptions,
   ) => Promise<{ copiedCount: number; skippedCount: number }>;
+  getCommunityUrl: (community: Community, baseUrlOverride?: string) => string;
   onCopyUrl: (community: Community) => void;
   onClose: () => void;
 }
@@ -67,6 +67,7 @@ export function CommunityModal({
   onSaveCommunity,
   onDeleteCommunity,
   onCopyCommunitySpots,
+  getCommunityUrl,
   onCopyUrl,
   onClose,
 }: CommunityModalProps) {
@@ -337,6 +338,9 @@ export function CommunityModal({
               {publicUrlError && (
                 <div style={{ fontSize: '0.78rem', color: 'var(--danger)' }}>{publicUrlError}</div>
               )}
+              <div style={{ fontSize: '0.75rem', color: 'var(--text-light)' }}>
+                ※ 発行される URL にはコミュニティとスポット情報が含まれるため、GitHub Pages や別の端末でもそのまま開けます（ローカル写真は含まれません）。
+              </div>
             </div>
 
             <div className="community-manage-list">
@@ -368,7 +372,7 @@ export function CommunityModal({
                         <span className="tag-chip">{count}件</span>
                         <code
                           className="community-url-pill"
-                          title={buildCommunityUrl(comm.slug, publicBaseUrl)}
+                          title={getCommunityUrl(comm, publicBaseUrl)}
                         >
                           {formatCommunityRouteLabel(comm.slug)}
                         </code>
@@ -407,11 +411,11 @@ export function CommunityModal({
                         <Copy size={14} />
                       </button>
                       <a
-                        href={buildCommunityUrl(comm.slug, publicBaseUrl)}
+                        href={getCommunityUrl(comm, publicBaseUrl)}
                         target="_blank"
                         rel="noopener noreferrer"
                         className="btn btn-ghost btn-sm"
-                        title="独自 URL を新しいタブで開く"
+                        title="共有用 URL を新しいタブで開く"
                       >
                         <ExternalLink size={14} />
                       </a>

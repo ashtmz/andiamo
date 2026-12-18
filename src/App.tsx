@@ -17,6 +17,11 @@ import { SpotDetailModal } from './components/SpotDetailModal';
 import { SpotFormModal } from './components/SpotFormModal';
 import { SyncSettingsModal } from './components/SyncSettingsModal';
 import {
+  decodeCommunitySharePayload,
+  encodeCommunitySharePayload,
+  encodeCommunitySharePayloadSync,
+} from './lib/communityShare';
+import {
   buildCommunityUrl,
   CATEGORIES,
   DEFAULT_COMMUNITY_ID,
@@ -24,8 +29,9 @@ import {
   getScopedCommunities,
   getSpotImportance,
   IMPORTANCE_OPTIONS,
-  parseCommunitySlugFromLocation,
+  parseCommunityRouteFromLocation,
   resolveSpotCommunityId,
+  type CommunityRouteInfo,
 } from './lib/constants';
 import { createEmptyData, cloneLocalPhotoBlob, loadLocalData, saveLocalData } from './lib/localDb';
 import { createSampleSpots } from './lib/sampleData';
@@ -70,14 +76,15 @@ export function App() {
   const [data, setData] = useState<AndiamoData>(createEmptyData);
   const [loaded, setLoaded] = useState(false);
   const [initialSyncDone, setInitialSyncDone] = useState(false);
-  const [routeSlug, setRouteSlug] = useState<string | null>(() =>
-    parseCommunitySlugFromLocation(),
+  const [routeInfo, setRouteInfo] = useState<CommunityRouteInfo>(() =>
+    parseCommunityRouteFromLocation(),
   );
+  const routeSlug = routeInfo.slug;
 
   const [activeTab, setActiveTab] = useState<ActiveTab>('map');
   const [openDraftTrigger, setOpenDraftTrigger] = useState(0);
   const [activeCommunityId, setActiveCommunityId] = useState<'all' | string>(() => {
-    if (parseCommunitySlugFromLocation()) {
+    if (parseCommunityRouteFromLocation().slug) {
       return '';
     }
     return localStorage.getItem('andiamo-active-community') || DEFAULT_COMMUNITY_ID;
@@ -107,9 +114,11 @@ export function App() {
   });
 
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
+  const [sharePayloadMap, setSharePayloadMap] = useState<Record<string, string>>({});
   const dataRef = useRef(data);
   dataRef.current = data;
   const syncTimerRef = useRef<number | null>(null);
+  const appliedSharePayloadsRef = useRef<Set<string>>(new Set());
 
   const notify = useCallback((text: string, isError = false) => {
     const id = Date.now() + Math.random();
@@ -143,7 +152,7 @@ export function App() {
 
   useEffect(() => {
     function handleRouteChange() {
-      setRouteSlug(parseCommunitySlugFromLocation());
+      setRouteInfo(parseCommunityRouteFromLocation());
     }
     window.addEventListener('popstate', handleRouteChange);
     window.addEventListener('hashchange', handleRouteChange);
@@ -158,7 +167,16 @@ export function App() {
     let active = true;
     async function init() {
       try {
-        const local = await loadLocalData();
+        let local = await loadLocalData();
+        const initialRoute = parseCommunityRouteFromLocation();
+        if (initialRoute.sharePayload) {
+          appliedSharePayloadsRef.current.add(initialRoute.sharePayload);
+          const shared = await decodeCommunitySharePayload(initialRoute.sharePayload);
+          if (shared) {
+            local = mergeAndiamoData(local, shared);
+            await saveLocalData(local);
+          }
+        }
         if (active) {
           setData(local);
           setLoaded(true);
@@ -190,6 +208,29 @@ export function App() {
       active = false;
     };
   }, []);
+
+  useEffect(() => {
+    const payload = routeInfo.sharePayload;
+    if (!loaded || !payload) return;
+    if (appliedSharePayloadsRef.current.has(payload)) return;
+    appliedSharePayloadsRef.current.add(payload);
+
+    let active = true;
+    async function applyIncomingShare() {
+      const shared = await decodeCommunitySharePayload(payload!);
+      if (!shared || !active) return;
+      const merged = mergeAndiamoData(dataRef.current, shared);
+      await saveLocalData(merged);
+      if (active) {
+        setData(merged);
+        notify('共有されたコミュニティデータを取り込みました。');
+      }
+    }
+    void applyIncomingShare();
+    return () => {
+      active = false;
+    };
+  }, [loaded, routeInfo.sharePayload, notify]);
 
   const persistAndMaybeSync = useCallback(
     async (nextData: AndiamoData) => {
@@ -254,6 +295,37 @@ export function App() {
       : scopedCommunityMap.get(resolvedCommunityId)?.mapStyle || 'standard';
 
   const activeSpots = useMemo(() => data.spots.filter((s) => !s.deletedAt), [data.spots]);
+
+  useEffect(() => {
+    let active = true;
+    async function buildSharePayloads() {
+      const next: Record<string, string> = {};
+      for (const comm of scopedCommunities) {
+        next[comm.id] = await encodeCommunitySharePayload(
+          comm.id,
+          allActiveCommunities,
+          activeSpots,
+        );
+      }
+      if (active) {
+        setSharePayloadMap(next);
+      }
+    }
+    void buildSharePayloads();
+    return () => {
+      active = false;
+    };
+  }, [scopedCommunities, allActiveCommunities, activeSpots]);
+
+  const getCommunityShareUrl = useCallback(
+    (comm: Community, baseUrlOverride?: string) => {
+      const payload =
+        sharePayloadMap[comm.id] ||
+        encodeCommunitySharePayloadSync(comm.id, allActiveCommunities, activeSpots);
+      return buildCommunityUrl(comm.slug, baseUrlOverride, payload);
+    },
+    [sharePayloadMap, allActiveCommunities, activeSpots],
+  );
 
   const scopedActiveSpots = useMemo(() => {
     if (!scopedRootCommunity) return activeSpots;
@@ -352,12 +424,12 @@ export function App() {
   }
 
   async function handleCopyCommunityUrl(comm: Community) {
-    const url = buildCommunityUrl(comm.slug);
+    const url = getCommunityShareUrl(comm);
     try {
       await navigator.clipboard.writeText(url);
-      notify(`URL をコピーしました: ${url}`);
+      notify(`共有用 URL をコピーしました（${comm.name}）`);
     } catch {
-      window.prompt('このコミュニティの独自 URL（コピーしてご利用ください）:', url);
+      window.prompt('このコミュニティの共有用 URL（コピーしてご利用ください）:', url);
     }
   }
 
@@ -1025,6 +1097,7 @@ export function App() {
           onSaveCommunity={handleSaveCommunity}
           onDeleteCommunity={handleDeleteCommunity}
           onCopyCommunitySpots={handleCopyCommunitySpots}
+          getCommunityUrl={getCommunityShareUrl}
           onCopyUrl={(comm) => void handleCopyCommunityUrl(comm)}
           onClose={() => setCommunityModalOpen(false)}
         />

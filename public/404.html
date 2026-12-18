@@ -9,8 +9,9 @@
         var match = /^(.*)\/c\/([A-Za-z0-9_-]+)\/?$/.exec(window.location.pathname);
         if (match) {
           var base = (match[1] || '').replace(/\/$/, '') + '/';
+          var query = window.location.search || '';
           window.location.replace(
-            window.location.origin + base + '#/c/' + encodeURIComponent(match[2]),
+            window.location.origin + base + '#/c/' + encodeURIComponent(match[2]) + query,
           );
           return;
         }

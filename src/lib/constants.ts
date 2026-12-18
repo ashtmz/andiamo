@@ -292,17 +292,40 @@ export function isLocalHostname(hostname: string): boolean {
   );
 }
 
+export interface CommunityRouteInfo {
+  slug: string | null;
+  sharePayload: string | null;
+}
+
 export function parseCommunitySlugFromPath(pathname: string): string | null {
   const match = /(?:^|\/)c\/([A-Za-z0-9_-]+)\/?$/.exec(pathname);
   return match ? match[1] : null;
 }
 
+export function parseCommunityRouteFromLocation(
+  loc: { pathname: string; hash: string; search?: string } = window.location,
+): CommunityRouteInfo {
+  const hashMatch = /^#\/c\/([A-Za-z0-9_-]+)\/?(?:\?(.*))?$/.exec(loc.hash || '');
+  if (hashMatch) {
+    const sharePayload = hashMatch[2]
+      ? new URLSearchParams(hashMatch[2]).get('d') || null
+      : null;
+    return { slug: hashMatch[1], sharePayload };
+  }
+  const pathSlug = parseCommunitySlugFromPath(loc.pathname || '');
+  if (pathSlug) {
+    const sharePayload = loc.search
+      ? new URLSearchParams(loc.search).get('d') || null
+      : null;
+    return { slug: pathSlug, sharePayload };
+  }
+  return { slug: null, sharePayload: null };
+}
+
 export function parseCommunitySlugFromLocation(
-  loc: { pathname: string; hash: string } = window.location,
+  loc: { pathname: string; hash: string; search?: string } = window.location,
 ): string | null {
-  const hashMatch = /^#\/c\/([A-Za-z0-9_-]+)\/?$/.exec(loc.hash || '');
-  if (hashMatch) return hashMatch[1];
-  return parseCommunitySlugFromPath(loc.pathname || '');
+  return parseCommunityRouteFromLocation(loc).slug;
 }
 
 export function shouldUseHashRouting(): boolean {
@@ -393,11 +416,19 @@ export function getEffectivePublicBaseUrl(): string {
   return DEFAULT_PUBLIC_SITE_URL;
 }
 
-export function buildCommunityUrl(slug: string, baseUrlOverride?: string): string {
+export function buildCommunityUrl(
+  slug: string,
+  baseUrlOverride?: string,
+  sharePayload?: string,
+): string {
   const base =
     (baseUrlOverride ? normalizePublicBaseUrl(baseUrlOverride) : '') ||
     getEffectivePublicBaseUrl();
-  return `${base}#/c/${encodeURIComponent(slug)}`;
+  const baseRoute = `${base}#/c/${encodeURIComponent(slug)}`;
+  if (sharePayload) {
+    return `${baseRoute}?d=${encodeURIComponent(sharePayload)}`;
+  }
+  return baseRoute;
 }
 
 export function formatCommunityRouteLabel(slug: string): string {
