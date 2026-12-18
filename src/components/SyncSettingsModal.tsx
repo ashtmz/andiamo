@@ -77,11 +77,13 @@ export function SyncSettingsModal({
     }
   }
 
+  const isStatic = Boolean(syncStatus?.staticMode);
+
   return (
     <div className="modal-backdrop" onClick={onClose}>
       <div className="modal-panel" onClick={(e) => e.stopPropagation()}>
         <div className="modal-header">
-          <h2>Creator Spot 連携・データ管理</h2>
+          <h2>{isStatic ? 'データ管理・バックアップ' : 'Creator Spot 連携・データ管理'}</h2>
           <button type="button" className="btn btn-ghost btn-sm" onClick={onClose} aria-label="閉じる">
             <X size={18} />
           </button>
@@ -93,19 +95,29 @@ export function SyncSettingsModal({
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
               <h3 className="section-title">
                 <Cloud size={16} />
-                Creator Spot クラウド同期
+                {isStatic ? 'ブラウザ保存モード（GitHub Pages / 静的公開）' : 'Creator Spot クラウド同期'}
               </h3>
-              <button
-                type="button"
-                className="btn btn-ghost btn-sm"
-                onClick={() => setShowGuide((prev) => !prev)}
-              >
-                <HelpCircle size={14} />
-                設定手順
-              </button>
+              {!isStatic && (
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm"
+                  onClick={() => setShowGuide((prev) => !prev)}
+                >
+                  <HelpCircle size={14} />
+                  設定手順
+                </button>
+              )}
             </div>
 
-            {showGuide && (
+            {isStatic ? (
+              <div className="alert-banner info" style={{ lineHeight: 1.6 }}>
+                このページは GitHub Pages などの静的サイトとして動作しているため、データは端末のブラウザ（IndexedDB）に保存されます。
+                <br />
+                他端末とのデータ移行・バックアップには下の「JSON 書き出し／読み込み」をご利用ください。Creator Spot（NAS）との自動同期はローカル起動版（<code>Andiamo を開く.app</code> や <code>npm start</code>）から利用できます。
+              </div>
+            ) : (
+              <>
+                {showGuide && (
               <div className="alert-banner info" style={{ lineHeight: 1.6 }}>
                 <strong>Creator Spot 側の準備手順：</strong>
                 <ol style={{ margin: '6px 0 0 18px', padding: 0 }}>
@@ -250,6 +262,8 @@ export function SyncSettingsModal({
                 </button>
               </div>
             </form>
+              </>
+            )}
           </div>
 
           {/* ローカルデータ管理 */}

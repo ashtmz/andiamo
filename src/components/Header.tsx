@@ -1,8 +1,10 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ChevronDown,
   Cloud,
   CloudOff,
+  Copy,
+  CornerDownRight,
   Images,
   Layers,
   LayoutGrid,
@@ -11,7 +13,11 @@ import {
   RefreshCw,
   Settings2,
 } from 'lucide-react';
-import { MAP_STYLE_MAP } from '../lib/constants';
+import {
+  buildCommunityUrl,
+  MAP_STYLE_MAP,
+  sortCommunitiesHierarchically,
+} from '../lib/constants';
 import type { Community, SyncStatus } from '../types';
 
 export type ActiveTab = 'list' | 'map' | 'gallery';
@@ -20,11 +26,13 @@ interface HeaderProps {
   activeTab: ActiveTab;
   onChangeTab: (tab: ActiveTab) => void;
   communities: Community[];
+  scopedRootCommunity: Community | null;
   activeCommunityId: 'all' | string;
   spotCounts: Record<string, number>;
   totalSpotCount: number;
   onSelectCommunity: (id: 'all' | string) => void;
   onOpenManageCommunities: () => void;
+  onCopyCommunityUrl: (community: Community) => void;
   syncStatus: SyncStatus | null;
   isSyncing: boolean;
   onOpenSyncSettings: () => void;
@@ -35,11 +43,13 @@ export function Header({
   activeTab,
   onChangeTab,
   communities,
+  scopedRootCommunity,
   activeCommunityId,
   spotCounts,
   totalSpotCount,
   onSelectCommunity,
   onOpenManageCommunities,
+  onCopyCommunityUrl,
   syncStatus,
   isSyncing,
   onOpenSyncSettings,
@@ -67,6 +77,14 @@ export function Header({
       ? null
       : communities.find((c) => c.id === activeCommunityId) || null;
 
+  const hierarchical = useMemo(
+    () => sortCommunitiesHierarchically(communities, scopedRootCommunity?.id ?? null),
+    [communities, scopedRootCommunity?.id],
+  );
+
+  const showAllOption = !scopedRootCommunity || communities.length > 1;
+  const copyTarget = activeCommunity || scopedRootCommunity;
+
   return (
     <>
       <header className="app-header">
@@ -89,31 +107,42 @@ export function Header({
                 <Layers size={15} color="var(--text-muted)" />
               )}
               <span className="community-trigger-name">
-                {activeCommunity ? activeCommunity.name : 'すべてのコミュニティ'}
+                {activeCommunity
+                  ? activeCommunity.name
+                  : scopedRootCommunity
+                    ? `${scopedRootCommunity.name}（すべて）`
+                    : 'すべてのコミュニティ'}
               </span>
               <ChevronDown size={14} color="var(--text-light)" />
             </button>
 
             {menuOpen && (
               <div className="community-menu" role="listbox" aria-label="コミュニティ選択">
-                <button
-                  type="button"
-                  className={`community-menu-item ${activeCommunityId === 'all' ? 'active' : ''}`}
-                  onClick={() => {
-                    onSelectCommunity('all');
-                    setMenuOpen(false);
-                  }}
-                >
-                  <Layers size={14} color="var(--text-muted)" />
-                  <div className="community-menu-text">
-                    <strong>すべてのコミュニティ</strong>
-                    <span>合計 {totalSpotCount} 件のスポット</span>
-                  </div>
-                </button>
+                {showAllOption && (
+                  <>
+                    <button
+                      type="button"
+                      className={`community-menu-item ${activeCommunityId === 'all' ? 'active' : ''}`}
+                      onClick={() => {
+                        onSelectCommunity('all');
+                        setMenuOpen(false);
+                      }}
+                    >
+                      <Layers size={14} color="var(--text-muted)" />
+                      <div className="community-menu-text">
+                        <strong>
+                          {scopedRootCommunity
+                            ? `${scopedRootCommunity.name}（サブ含むすべて）`
+                            : 'すべてのコミュニティ'}
+                        </strong>
+                        <span>合計 {totalSpotCount} 件のスポット</span>
+                      </div>
+                    </button>
+                    <div className="community-menu-divider" />
+                  </>
+                )}
 
-                <div className="community-menu-divider" />
-
-                {communities.map((comm) => {
+                {hierarchical.map(({ community: comm, depth }) => {
                   const styleMeta = MAP_STYLE_MAP[comm.mapStyle] || MAP_STYLE_MAP.standard;
                   const count = spotCounts[comm.id] || 0;
                   return (
@@ -121,11 +150,19 @@ export function Header({
                       key={comm.id}
                       type="button"
                       className={`community-menu-item ${activeCommunityId === comm.id ? 'active' : ''}`}
+                      style={{ paddingLeft: 10 + depth * 14 }}
                       onClick={() => {
                         onSelectCommunity(comm.id);
                         setMenuOpen(false);
                       }}
                     >
+                      {depth > 0 && (
+                        <CornerDownRight
+                          size={12}
+                          color="var(--text-light)"
+                          style={{ flexShrink: 0 }}
+                        />
+                      )}
                       <span className="community-dot" style={{ backgroundColor: comm.color }} />
                       <div className="community-menu-text">
                         <strong>{comm.name}</strong>
@@ -139,6 +176,31 @@ export function Header({
 
                 <div className="community-menu-divider" />
 
+                {copyTarget && (
+                  <button
+                    type="button"
+                    className="community-menu-item"
+                    onClick={() => {
+                      setMenuOpen(false);
+                      onCopyCommunityUrl(copyTarget);
+                    }}
+                  >
+                    <Copy size={14} color="var(--text-muted)" />
+                    <div className="community-menu-text">
+                      <strong>このコミュニティの URL をコピー</strong>
+                      <span
+                        style={{
+                          overflow: 'hidden',
+                          textOverflow: 'ellipsis',
+                          whiteSpace: 'nowrap',
+                        }}
+                      >
+                        {buildCommunityUrl(copyTarget.slug)}
+                      </span>
+                    </div>
+                  </button>
+                )}
+
                 <button
                   type="button"
                   className="community-menu-item manage"
@@ -149,8 +211,12 @@ export function Header({
                 >
                   <Settings2 size={14} color="var(--accent)" />
                   <div className="community-menu-text">
-                    <strong>コミュニティを作成・管理</strong>
-                    <span>地図スタイル・色・名前の設定</span>
+                    <strong>
+                      {scopedRootCommunity
+                        ? 'サブコミュニティを作成・管理'
+                        : 'コミュニティを作成・管理'}
+                    </strong>
+                    <span>地図スタイル・色・URL設定</span>
                   </div>
                 </button>
               </div>
@@ -189,7 +255,11 @@ export function Header({
               type="button"
               className={`sync-pill ${isConnected ? 'connected' : hasError ? 'error' : ''}`}
               onClick={onOpenSyncSettings}
-              title="Creator Spot 連携・データ管理"
+              title={
+                syncStatus?.staticMode
+                  ? 'データ管理・バックアップ'
+                  : 'Creator Spot 連携・データ管理'
+              }
             >
               {isSyncing ? (
                 <RefreshCw size={15} className="spin" />
@@ -205,7 +275,9 @@ export function Header({
                     ? 'Creator Spot 接続中'
                     : hasError
                       ? '同期エラー'
-                      : 'ローカル保存'}
+                      : syncStatus?.staticMode
+                        ? 'ブラウザ保存'
+                        : 'ローカル保存'}
               </span>
             </button>
 

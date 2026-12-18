@@ -6,8 +6,9 @@
   "scripts": {
     "dev": "node scripts/dev.mjs",
     "build": "tsc --noEmit && vite build",
+    "build:pages": "GITHUB_PAGES=true VITE_STATIC_MODE=true tsc --noEmit && GITHUB_PAGES=true VITE_STATIC_MODE=true vite build",
     "start": "node server/index.mjs",
-    "test": "node --test server/spotClient.test.mjs"
+    "test": "node --test server/spotClient.test.mjs server/appLogic.test.mjs"
   },
   "dependencies": {
     "leaflet": "^1.9.4",

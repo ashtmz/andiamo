@@ -6,17 +6,24 @@ import {
   ChevronUp,
   Compass,
   MapPin,
+  Repeat,
   Star,
   X,
 } from 'lucide-react';
-import { CATEGORIES, CATEGORY_MAP, createId, REVISIT_LABELS } from '../lib/constants';
+import {
+  CATEGORIES,
+  CATEGORY_MAP,
+  createId,
+  IMPORTANCE_OPTIONS,
+  REVISIT_LABELS,
+} from '../lib/constants';
 import type { OsmPoi } from '../lib/overpass';
 import type {
   Community,
   RevisitIntent,
   Spot,
   SpotCategory,
-  SpotPriority,
+  SpotImportance,
   SpotStatus,
 } from '../types';
 
@@ -77,7 +84,8 @@ export function MapSpotDrawer({
   const [showMore, setShowMore] = useState(false);
   const [address, setAddress] = useState('');
   const [url, setUrl] = useState('');
-  const [priority, setPriority] = useState<SpotPriority>('medium');
+  const [importance, setImportance] = useState<SpotImportance>('medium');
+  const [isFrequent, setIsFrequent] = useState(false);
   const [tagsText, setTagsText] = useState('');
 
   // 手動編集保護フラグ
@@ -169,7 +177,9 @@ export function MapSpotDrawer({
         lng: draftCoords ? Number(draftCoords.lng.toFixed(6)) : undefined,
         url: parsedUrl || undefined,
         memo: memo.trim(),
-        priority: draftStatus === 'want' ? priority : undefined,
+        importance,
+        isFrequent: isFrequent || undefined,
+        priority: draftStatus === 'want' ? importance : undefined,
         tags,
         visits,
         photos: [],
@@ -357,6 +367,39 @@ export function MapSpotDrawer({
             </div>
           </div>
 
+          <div className="form-grid" style={{ gap: 10 }}>
+            <div className="form-field">
+              <label className="form-label" htmlFor="drawer-spot-importance">
+                重要度
+              </label>
+              <select
+                id="drawer-spot-importance"
+                className="field-select"
+                value={importance}
+                onChange={(e) => setImportance(e.target.value as SpotImportance)}
+              >
+                {IMPORTANCE_OPTIONS.map((opt) => (
+                  <option key={opt.id} value={opt.id}>
+                    {opt.id === 'high' ? '高（大事）' : opt.id === 'medium' ? '中（標準）' : '低（参考）'}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="form-field">
+              <span className="form-label">利用頻度分類</span>
+              <button
+                type="button"
+                className={`frequent-toggle-btn ${isFrequent ? 'active' : ''}`}
+                onClick={() => setIsFrequent((prev) => !prev)}
+                aria-pressed={isFrequent}
+              >
+                <Repeat size={14} />
+                <span>{isFrequent ? 'よく行く（定番）' : '通常スポット'}</span>
+              </button>
+            </div>
+          </div>
+
           <div className="form-field">
             <label className="form-label" htmlFor="drawer-spot-memo">
               {draftStatus === 'want' ? '行きたい理由・メモ' : 'スポットメモ'}
@@ -451,7 +494,7 @@ export function MapSpotDrawer({
               onClick={() => setShowMore((prev) => !prev)}
             >
               {showMore ? <ChevronUp size={15} /> : <ChevronDown size={15} />}
-              詳細項目（住所・URL・優先度・タグ）
+              詳細項目（住所・URL・タグ）
             </button>
 
             {showMore && (
@@ -484,24 +527,6 @@ export function MapSpotDrawer({
                     placeholder="https://..."
                   />
                 </div>
-
-                {draftStatus === 'want' && (
-                  <div className="form-field">
-                    <label className="form-label" htmlFor="drawer-priority">
-                      優先度
-                    </label>
-                    <select
-                      id="drawer-priority"
-                      className="field-select"
-                      value={priority}
-                      onChange={(e) => setPriority(e.target.value as SpotPriority)}
-                    >
-                      <option value="high">高（ぜひ行きたい）</option>
-                      <option value="medium">中（機会があれば）</option>
-                      <option value="low">低（いつか検討）</option>
-                    </select>
-                  </div>
-                )}
 
                 <div className="form-field">
                   <label className="form-label" htmlFor="drawer-tags">

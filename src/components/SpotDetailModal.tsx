@@ -9,6 +9,7 @@ import {
   FolderOpen,
   MapPin,
   Plus,
+  Repeat,
   Star,
   Trash2,
   Upload,
@@ -17,7 +18,9 @@ import {
 import {
   CATEGORY_MAP,
   createId,
-  PRIORITY_LABELS,
+  getSpotImportance,
+  IMPORTANCE_MAP,
+  IMPORTANCE_OPTIONS,
   REVISIT_LABELS,
   STATUS_LABELS,
 } from '../lib/constants';
@@ -25,7 +28,15 @@ import { deleteLocalPhoto, resizeImageFile, saveLocalPhoto } from '../lib/localD
 import { createSpotDivIcon } from '../lib/mapPin';
 import { getSpotRemotePhotoUrl, usePhotoSrc } from '../lib/photoUrl';
 import { deletePhotoFromSpot, fetchSpotImages, uploadPhotoToSpot } from '../lib/syncService';
-import type { Community, RevisitIntent, Spot, SpotDirectoryEntry, SpotPhoto, SyncStatus } from '../types';
+import type {
+  Community,
+  RevisitIntent,
+  Spot,
+  SpotDirectoryEntry,
+  SpotImportance,
+  SpotPhoto,
+  SyncStatus,
+} from '../types';
 import { CategoryIcon } from './CategoryIcon';
 
 interface SpotDetailModalProps {
@@ -450,6 +461,31 @@ export function SpotDetailModal({
   }
 
   const sortedVisits = [...spot.visits].sort((a, b) => b.date.localeCompare(a.date));
+  const currentImportance = getSpotImportance(spot);
+  const importanceMeta = currentImportance ? IMPORTANCE_MAP[currentImportance] : null;
+
+  function handleToggleFrequent() {
+    const next = !spot.isFrequent;
+    onUpdateSpot({
+      ...spot,
+      isFrequent: next || undefined,
+      updatedAt: new Date().toISOString(),
+    });
+    onNotify(next ? '「よく行くスポット」に設定しました。' : '「よく行くスポット」を解除しました。');
+  }
+
+  function handleChangeImportance(nextValue: string) {
+    const nextImportance = (nextValue || undefined) as SpotImportance | undefined;
+    onUpdateSpot({
+      ...spot,
+      importance: nextImportance,
+      priority: spot.status === 'want' ? nextImportance : undefined,
+      updatedAt: new Date().toISOString(),
+    });
+    onNotify(
+      nextImportance ? `${IMPORTANCE_MAP[nextImportance].label} に変更しました。` : '重要度を未設定にしました。',
+    );
+  }
 
   return (
     <div className="modal-backdrop" onClick={onClose}>
@@ -516,14 +552,59 @@ export function SpotDetailModal({
                 {spot.area}
               </span>
             )}
-            {spot.status === 'want' && spot.priority && (
-              <span className="tag-chip">{PRIORITY_LABELS[spot.priority]}</span>
+            {spot.isFrequent && (
+              <span className="frequent-badge inline">
+                <Repeat size={12} />
+                よく行くスポット
+              </span>
+            )}
+            {importanceMeta && (
+              <span
+                className="importance-badge"
+                style={{
+                  backgroundColor: importanceMeta.bgColor,
+                  color: importanceMeta.color,
+                  borderColor: importanceMeta.borderColor,
+                }}
+              >
+                {importanceMeta.label}
+              </span>
             )}
             {spot.tags.map((tag) => (
               <span key={tag} className="tag-chip">
                 #{tag}
               </span>
             ))}
+          </div>
+
+          <div className="detail-classify-bar">
+            <button
+              type="button"
+              className={`frequent-toggle-btn ${spot.isFrequent ? 'active' : ''}`}
+              onClick={handleToggleFrequent}
+              aria-pressed={Boolean(spot.isFrequent)}
+            >
+              <Repeat size={14} />
+              <span>{spot.isFrequent ? 'よく行くスポット（解除）' : 'よく行くスポットに設定'}</span>
+            </button>
+
+            <label className="detail-importance-control">
+              <span>重要度</span>
+              <select
+                className="field-select"
+                style={{ padding: '4px 10px', fontSize: '0.82rem' }}
+                value={currentImportance || ''}
+                onChange={(e) => handleChangeImportance(e.target.value)}
+                aria-label="重要度を変更"
+              >
+                {!currentImportance && <option value="">未設定</option>}
+                {IMPORTANCE_OPTIONS.map((opt) => (
+                  <option key={opt.id} value={opt.id}>
+                    {opt.id === 'high' ? '高' : opt.id === 'medium' ? '中' : '低'}
+                  </option>
+                ))}
+              </select>
+            </label>
           </div>
 
           {spot.memo && (

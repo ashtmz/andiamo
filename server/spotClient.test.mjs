@@ -591,4 +591,25 @@ describe('Creator Spot クライアントと同期サーバー', () => {
     ).json();
     assert.equal(apiGridRes.pois.length, 5);
   });
+
+  it('コミュニティ独自 URL (/c/<slug>) にアクセスした際に SPA フォールバックで index.html を返す', async () => {
+    const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'andiamo-spa-test-'));
+    tempDirs.push(tmpDir);
+    const distDir = path.join(tmpDir, 'dist');
+    await fs.mkdir(distDir, { recursive: true });
+    await fs.writeFile(path.join(distDir, 'index.html'), '<!doctype html><html><body>ANDIAMO_SPA</body></html>');
+
+    const appServer = createAppServer({
+      configPath: path.join(tmpDir, 'sync.json'),
+      distDir,
+    });
+    serversToClose.push(appServer);
+    const appOrigin = await listen(appServer);
+
+    const res = await fetch(`${appOrigin}/c/k8m2p9x4a7b3`);
+    assert.equal(res.status, 200);
+    assert.equal(res.headers.get('content-type'), 'text/html; charset=utf-8');
+    const html = await res.text();
+    assert.equal(html.includes('ANDIAMO_SPA'), true);
+  });
 });

@@ -1,4 +1,11 @@
 import type { SpotCategory } from '../types';
+import {
+  fetchNearbyPoisDirect,
+  fetchPoisInBoundsDirect,
+  isAbortError,
+  markGeoBackendUnavailable,
+  shouldBypassGeoBackend,
+} from './clientGeo';
 
 export interface OsmPoi {
   id: string;
@@ -30,12 +37,20 @@ export function calcDistanceMeters(
   return 2 * R * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
 }
 
+function isJsonResponse(res: Response): boolean {
+  return (res.headers.get('content-type') || '').toLowerCase().includes('application/json');
+}
+
 export async function fetchNearbyPois(
   lat: number,
   lng: number,
   radiusMeters = 100,
   signal?: AbortSignal,
 ): Promise<OsmPoi[]> {
+  if (shouldBypassGeoBackend()) {
+    return fetchNearbyPoisDirect(lat, lng, radiusMeters, signal);
+  }
+
   const radiusKm = Math.max(0.08, radiusMeters / 1000);
   const params = new URLSearchParams({
     lat: String(lat),
@@ -43,12 +58,26 @@ export async function fetchNearbyPois(
     radius: radiusKm.toFixed(3),
     limit: '20',
   });
-  const res = await fetch(`/api/geo/pois?${params.toString()}`, { signal });
-  if (!res.ok) {
-    throw new Error(`HTTP ${res.status}`);
+
+  try {
+    const res = await fetch(`/api/geo/pois?${params.toString()}`, { signal });
+    if (res.status === 404 || res.status === 405 || !isJsonResponse(res)) {
+      markGeoBackendUnavailable();
+      return fetchNearbyPoisDirect(lat, lng, radiusMeters, signal);
+    }
+    if (!res.ok) {
+      throw new Error(`HTTP ${res.status}`);
+    }
+    const json = (await res.json()) as { pois?: OsmPoi[] };
+    return Array.isArray(json.pois) ? json.pois.slice(0, 8) : [];
+  } catch (err) {
+    if (isAbortError(err)) throw err;
+    if (!shouldBypassGeoBackend()) {
+      markGeoBackendUnavailable();
+      return fetchNearbyPoisDirect(lat, lng, radiusMeters, signal);
+    }
+    throw err;
   }
-  const json = (await res.json()) as { pois?: OsmPoi[] };
-  return Array.isArray(json.pois) ? json.pois.slice(0, 8) : [];
 }
 
 export interface FetchPoisInBoundsOptions {
@@ -65,6 +94,10 @@ export async function fetchPoisInBounds(
     opts = { signal: optionsOrSignal };
   } else if (optionsOrSignal && !(optionsOrSignal instanceof AbortSignal)) {
     opts = optionsOrSignal;
+  }
+
+  if (shouldBypassGeoBackend()) {
+    return fetchPoisInBoundsDirect(bounds, opts.category || 'all', opts.signal);
   }
 
   const centerLat = (bounds.south + bounds.north) / 2;
@@ -89,10 +122,23 @@ export async function fetchPoisInBounds(
     params.set('category', opts.category);
   }
 
-  const res = await fetch(`/api/geo/pois?${params.toString()}`, { signal: opts.signal });
-  if (!res.ok) {
-    throw new Error(`HTTP ${res.status}`);
+  try {
+    const res = await fetch(`/api/geo/pois?${params.toString()}`, { signal: opts.signal });
+    if (res.status === 404 || res.status === 405 || !isJsonResponse(res)) {
+      markGeoBackendUnavailable();
+      return fetchPoisInBoundsDirect(bounds, opts.category || 'all', opts.signal);
+    }
+    if (!res.ok) {
+      throw new Error(`HTTP ${res.status}`);
+    }
+    const json = (await res.json()) as { pois?: OsmPoi[] };
+    return Array.isArray(json.pois) ? json.pois : [];
+  } catch (err) {
+    if (isAbortError(err)) throw err;
+    if (!shouldBypassGeoBackend()) {
+      markGeoBackendUnavailable();
+      return fetchPoisInBoundsDirect(bounds, opts.category || 'all', opts.signal);
+    }
+    throw err;
   }
-  const json = (await res.json()) as { pois?: OsmPoi[] };
-  return Array.isArray(json.pois) ? json.pois : [];
 }

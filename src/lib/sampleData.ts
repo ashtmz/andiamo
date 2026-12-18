@@ -15,6 +15,8 @@ export function createSampleSpots(): Spot[] {
       lng: 135.6777,
       url: 'https://www.city.kyoto.lg.jp/',
       memo: '早朝7時台に行くと人が少なく、竹林の静けさと朝の光がとてもきれい。近くのパン屋で朝食を取るのもおすすめ。',
+      importance: 'high',
+      isFrequent: true,
       tags: ['京都', '朝活', '絶景'],
       visits: [
         {
@@ -40,6 +42,7 @@ export function createSampleSpots(): Spot[] {
       lat: 35.3088,
       lng: 139.5349,
       memo: '江ノ電の踏切近くにある自家焙煎珈琲とチーズケーキが評判のお店。晴れた日にテラス席を狙いたい。',
+      importance: 'high',
       priority: 'high',
       tags: ['カフェ', '海沿い', '週末ドライブ'],
       visits: [],
@@ -57,6 +60,7 @@ export function createSampleSpots(): Spot[] {
       lat: 43.4935,
       lng: 142.6138,
       memo: '夏から秋にかけてレンタカーで回りたい。白ひげの滝とセットで午前中に訪れるのがベスト。',
+      importance: 'medium',
       priority: 'high',
       tags: ['北海道', 'ドライブ', '自然'],
       visits: [],
@@ -74,6 +78,8 @@ export function createSampleSpots(): Spot[] {
       lat: 35.2323,
       lng: 139.1056,
       memo: 'ロマンスカーで手軽に行ける温泉。川音を聞きながら入れる露天風呂が心地よい。',
+      importance: 'medium',
+      isFrequent: true,
       tags: ['温泉', '日帰り', 'リラックス'],
       visits: [
         {

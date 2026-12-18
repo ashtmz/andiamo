@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Andiamo — リダイレクト中...</title>
+    <script>
+      (function () {
+        var match = /^(.*)\/c\/([A-Za-z0-9_-]+)\/?$/.exec(window.location.pathname);
+        if (match) {
+          var base = (match[1] || '').replace(/\/$/, '') + '/';
+          window.location.replace(
+            window.location.origin + base + '#/c/' + encodeURIComponent(match[2]),
+          );
+          return;
+        }
+        var seg = window.location.pathname.split('/').filter(Boolean)[0];
+        var fallbackBase = seg ? '/' + seg + '/' : '/';
+        window.location.replace(window.location.origin + fallbackBase);
+      })();
+    </script>
+  </head>
+  <body>
+    <p>リダイレクトしています...</p>
+  </body>
+</html>

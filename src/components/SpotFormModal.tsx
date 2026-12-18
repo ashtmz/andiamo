@@ -1,10 +1,23 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import L from 'leaflet';
-import { MapPin, Search, Star, X } from 'lucide-react';
-import { CATEGORIES, createId, REVISIT_LABELS } from '../lib/constants';
+import { MapPin, Repeat, Search, Star, X } from 'lucide-react';
+import {
+  CATEGORIES,
+  createId,
+  getSpotImportance,
+  IMPORTANCE_OPTIONS,
+  REVISIT_LABELS,
+} from '../lib/constants';
 import { reverseGeocode, searchPlaces, type GeoSearchResult } from '../lib/geocoding';
 import { createDraftPinIcon } from '../lib/mapPin';
-import type { Community, RevisitIntent, Spot, SpotCategory, SpotPriority, SpotStatus } from '../types';
+import type {
+  Community,
+  RevisitIntent,
+  Spot,
+  SpotCategory,
+  SpotImportance,
+  SpotStatus,
+} from '../types';
 
 interface SpotFormModalProps {
   communities: Community[];
@@ -30,7 +43,10 @@ export function SpotFormModal({
   const [status, setStatus] = useState<SpotStatus>(initialSpot?.status || 'want');
   const [category, setCategory] = useState<SpotCategory>(initialSpot?.category || 'gourmet');
   const [area, setArea] = useState(initialSpot?.area || '');
-  const [priority, setPriority] = useState<SpotPriority>(initialSpot?.priority || 'medium');
+  const [importance, setImportance] = useState<SpotImportance>(
+    (initialSpot ? getSpotImportance(initialSpot) : undefined) || 'medium',
+  );
+  const [isFrequent, setIsFrequent] = useState<boolean>(Boolean(initialSpot?.isFrequent));
   const [address, setAddress] = useState(initialSpot?.address || '');
   const [url, setUrl] = useState(initialSpot?.url || '');
   const [tagsText, setTagsText] = useState(initialSpot?.tags.join(', ') || '');
@@ -264,7 +280,9 @@ export function SpotFormModal({
       lng: hasValidCoords ? parsedLng : undefined,
       url: parsedUrl || undefined,
       memo: memo.trim(),
-      priority: status === 'want' ? priority : undefined,
+      importance,
+      isFrequent: isFrequent || undefined,
+      priority: status === 'want' ? importance : undefined,
       tags,
       visits,
       photos: initialSpot?.photos || [],
@@ -472,51 +490,55 @@ export function SpotFormModal({
                 />
               </div>
 
-              {status === 'want' ? (
-                <div className="form-field">
-                  <label className="form-label" htmlFor="spot-priority">
-                    行きたい優先度
-                  </label>
-                  <select
-                    id="spot-priority"
-                    className="field-select"
-                    value={priority}
-                    onChange={(e) => setPriority(e.target.value as SpotPriority)}
-                  >
-                    <option value="high">高（ぜひ行きたい）</option>
-                    <option value="medium">中（機会があれば）</option>
-                    <option value="low">低（いつか検討）</option>
-                  </select>
-                </div>
-              ) : (
-                <div className="form-field">
-                  <label className="form-label" htmlFor="spot-tags">
-                    タグ（カンマ・スペース区切り）
-                  </label>
-                  <input
-                    id="spot-tags"
-                    className="field-input"
-                    value={tagsText}
-                    onChange={(e) => setTagsText(e.target.value)}
-                    placeholder="例：カフェ, ドライブ, 紅葉"
-                  />
-                </div>
-              )}
+              <div className="form-field">
+                <label className="form-label" htmlFor="spot-importance">
+                  重要度
+                </label>
+                <select
+                  id="spot-importance"
+                  className="field-select"
+                  value={importance}
+                  onChange={(e) => setImportance(e.target.value as SpotImportance)}
+                >
+                  {IMPORTANCE_OPTIONS.map((opt) => (
+                    <option key={opt.id} value={opt.id}>
+                      {opt.id === 'high'
+                        ? '高（最優先・大事）'
+                        : opt.id === 'medium'
+                          ? '中（標準）'
+                          : '低（参考・メモ）'}
+                    </option>
+                  ))}
+                </select>
+              </div>
 
-              {status === 'want' && (
-                <div className="form-field full">
-                  <label className="form-label" htmlFor="spot-tags-want">
-                    タグ（カンマ・スペース区切り）
-                  </label>
+              <div className="form-field full">
+                <label className={`frequent-toggle-card ${isFrequent ? 'active' : ''}`}>
                   <input
-                    id="spot-tags-want"
-                    className="field-input"
-                    value={tagsText}
-                    onChange={(e) => setTagsText(e.target.value)}
-                    placeholder="例：カフェ, ドライブ, 紅葉"
+                    type="checkbox"
+                    checked={isFrequent}
+                    onChange={(e) => setIsFrequent(e.target.checked)}
                   />
-                </div>
-              )}
+                  <Repeat size={16} color={isFrequent ? '#4338ca' : 'var(--text-light)'} />
+                  <div style={{ minWidth: 0 }}>
+                    <strong>よく行くスポット（定番・リピート）に分類する</strong>
+                    <span>重要度とは別に、日常的に行く・繰り返し訪れる場所として絞り込めます</span>
+                  </div>
+                </label>
+              </div>
+
+              <div className="form-field full">
+                <label className="form-label" htmlFor="spot-tags">
+                  タグ（カンマ・スペース区切り）
+                </label>
+                <input
+                  id="spot-tags"
+                  className="field-input"
+                  value={tagsText}
+                  onChange={(e) => setTagsText(e.target.value)}
+                  placeholder="例：カフェ, ドライブ, 紅葉"
+                />
+              </div>
 
               <div className="form-field full">
                 <label className="form-label" htmlFor="spot-address">

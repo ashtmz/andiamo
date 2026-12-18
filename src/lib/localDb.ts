@@ -1,5 +1,5 @@
 import type { AndiamoData } from '../types';
-import { createDefaultCommunity, ensureCommunities } from './constants';
+import { createDefaultCommunity, createId, ensureCommunities } from './constants';
 
 const DB_NAME = 'andiamo-db';
 const DB_VERSION = 1;
@@ -116,6 +116,18 @@ export async function deleteLocalPhoto(id: string): Promise<void> {
     };
     tx.onerror = () => reject(tx.error || new Error('写真の削除に失敗しました。'));
   });
+}
+
+export async function cloneLocalPhotoBlob(sourceLocalKey: string): Promise<string | undefined> {
+  const record = await getLocalPhoto(sourceLocalKey);
+  if (!record) return undefined;
+  const newKey = createId('photo');
+  await saveLocalPhoto({
+    ...record,
+    id: newKey,
+    createdAt: new Date().toISOString(),
+  });
+  return newKey;
 }
 
 export async function resizeImageFile(

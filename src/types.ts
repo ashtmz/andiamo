@@ -4,6 +4,8 @@ export type MapStyleId = 'standard' | 'minimal' | 'gsi_pale' | 'outdoor' | 'dark
 
 export interface Community {
   id: string;
+  slug: string;
+  parentId?: string;
   name: string;
   description?: string;
   color: string;
@@ -22,7 +24,9 @@ export type SpotCategory =
   | 'activity'
   | 'other';
 
-export type SpotPriority = 'high' | 'medium' | 'low';
+export type SpotImportance = 'high' | 'medium' | 'low';
+
+export type SpotPriority = SpotImportance;
 
 export type RevisitIntent = 'definitely' | 'maybe' | 'satisfied';
 
@@ -57,6 +61,8 @@ export interface Spot {
   lng?: number;
   url?: string;
   memo: string;
+  importance?: SpotImportance;
+  isFrequent?: boolean;
   priority?: SpotPriority;
   tags: string[];
   visits: VisitLog[];
@@ -91,6 +97,7 @@ export interface SyncStatus {
   scopes: string[];
   canWrite: boolean;
   writeBlockedReason?: 'missing_scope' | 'folder_readonly' | null;
+  staticMode?: boolean;
   error: string | null;
 }
 

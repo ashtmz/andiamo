@@ -5,6 +5,7 @@ import {
   Compass,
   LocateFixed,
   MapPin,
+  Repeat,
   Search,
   Sparkles,
   X,
@@ -14,6 +15,8 @@ import {
   CATEGORIES,
   CATEGORY_MAP,
   DEFAULT_COMMUNITY_ID,
+  getSpotImportance,
+  IMPORTANCE_MAP,
   MAP_STYLE_MAP,
   resolveSpotCommunityId,
   STATUS_LABELS,
@@ -70,6 +73,7 @@ export function MapView({
   onLoadSamples,
 }: MapViewProps) {
   const [statusFilter, setStatusFilter] = useState<'all' | SpotStatus>('all');
+  const [frequentOnly, setFrequentOnly] = useState(false);
   const [categoryFilter, setCategoryFilter] = useState<'all' | SpotCategory>('all');
   const [selectedSpotId, setSelectedSpotId] = useState<string | null>(null);
 
@@ -121,10 +125,11 @@ export function MapView({
     return spots.filter((s) => {
       if (typeof s.lat !== 'number' || typeof s.lng !== 'number') return false;
       if (statusFilter !== 'all' && s.status !== statusFilter) return false;
+      if (frequentOnly && !s.isFrequent) return false;
       if (categoryFilter !== 'all' && s.category !== categoryFilter) return false;
       return true;
     });
-  }, [spots, statusFilter, categoryFilter]);
+  }, [spots, statusFilter, frequentOnly, categoryFilter]);
 
   const selectedSpot = useMemo(
     () => filteredSpots.find((s) => s.id === selectedSpotId) || null,
@@ -716,6 +721,15 @@ export function MapView({
             行った
           </button>
 
+          <button
+            type="button"
+            className={`stat-chip frequent ${frequentOnly ? 'active' : ''}`}
+            onClick={() => setFrequentOnly((prev) => !prev)}
+          >
+            <Repeat size={13} />
+            よく行く
+          </button>
+
           <select
             className="field-select"
             style={{ padding: '5px 8px', fontSize: '0.82rem' }}
@@ -931,6 +945,29 @@ export function MapView({
                 <span className={`status-badge ${selectedSpot.status}`}>
                   {STATUS_LABELS[selectedSpot.status]}
                 </span>
+                {selectedSpot.isFrequent && (
+                  <span className="frequent-badge inline">
+                    <Repeat size={11} />
+                    よく行く
+                  </span>
+                )}
+                {(() => {
+                  const imp = getSpotImportance(selectedSpot);
+                  const impMeta = imp ? IMPORTANCE_MAP[imp] : null;
+                  if (!impMeta) return null;
+                  return (
+                    <span
+                      className="importance-badge"
+                      style={{
+                        backgroundColor: impMeta.bgColor,
+                        color: impMeta.color,
+                        borderColor: impMeta.borderColor,
+                      }}
+                    >
+                      {impMeta.shortLabel}
+                    </span>
+                  );
+                })()}
                 {activeCommunityId === 'all' && (() => {
                   const comm = communityMap.get(resolveSpotCommunityId(selectedSpot, communities));
                   if (!comm) return null;

@@ -1,5 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { MapPin, Plus, Search, Sparkles } from 'lucide-react';
+import {
+  ArrowDownWideNarrow,
+  ArrowUpNarrowWide,
+  MapPin,
+  Plus,
+  Repeat,
+  Search,
+  Sparkles,
+} from 'lucide-react';
 import { CommunityModal } from './components/CommunityModal';
 import { GalleryView } from './components/GalleryView';
 import { Header, type ActiveTab } from './components/Header';
@@ -9,13 +17,25 @@ import { SpotDetailModal } from './components/SpotDetailModal';
 import { SpotFormModal } from './components/SpotFormModal';
 import { SyncSettingsModal } from './components/SyncSettingsModal';
 import {
+  buildCommunityUrl,
   CATEGORIES,
   DEFAULT_COMMUNITY_ID,
   ensureCommunities,
+  getScopedCommunities,
+  getSpotImportance,
+  IMPORTANCE_OPTIONS,
+  parseCommunitySlugFromLocation,
   resolveSpotCommunityId,
 } from './lib/constants';
 import { createEmptyData, loadLocalData, saveLocalData } from './lib/localDb';
 import { createSampleSpots } from './lib/sampleData';
+import {
+  getDefaultSortOrder,
+  SORT_OPTIONS,
+  sortSpots,
+  type SortOption,
+  type SortOrder,
+} from './lib/spotSort';
 import {
   disconnectSync,
   fetchSyncStatus,
@@ -28,11 +48,10 @@ import type {
   Community,
   Spot,
   SpotCategory,
+  SpotImportance,
   SpotStatus,
   SyncStatus,
 } from './types';
-
-type SortOption = 'updated' | 'name' | 'rating' | 'priority';
 
 interface ToastMessage {
   id: number;
@@ -40,23 +59,31 @@ interface ToastMessage {
   isError?: boolean;
 }
 
-const PRIORITY_WEIGHT = { high: 3, medium: 2, low: 1 };
-
 export function App() {
   const [data, setData] = useState<AndiamoData>(createEmptyData);
   const [loaded, setLoaded] = useState(false);
+  const [initialSyncDone, setInitialSyncDone] = useState(false);
+  const [routeSlug, setRouteSlug] = useState<string | null>(() =>
+    parseCommunitySlugFromLocation(),
+  );
 
   const [activeTab, setActiveTab] = useState<ActiveTab>('map');
   const [openDraftTrigger, setOpenDraftTrigger] = useState(0);
   const [activeCommunityId, setActiveCommunityId] = useState<'all' | string>(() => {
+    if (parseCommunitySlugFromLocation()) {
+      return '';
+    }
     return localStorage.getItem('andiamo-active-community') || DEFAULT_COMMUNITY_ID;
   });
   const [communityModalOpen, setCommunityModalOpen] = useState(false);
   const [statusFilter, setStatusFilter] = useState<'all' | SpotStatus>('all');
+  const [frequentOnly, setFrequentOnly] = useState(false);
+  const [importanceFilter, setImportanceFilter] = useState<'all' | SpotImportance | 'none'>('all');
   const [categoryFilter, setCategoryFilter] = useState<'all' | SpotCategory>('all');
   const [areaFilter, setAreaFilter] = useState<string>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [sortBy, setSortBy] = useState<SortOption>('updated');
+  const [sortOrder, setSortOrder] = useState<SortOrder>('desc');
 
   const [detailSpotId, setDetailSpotId] = useState<string | null>(null);
   const [detailOpenVisitForm, setDetailOpenVisitForm] = useState(false);
@@ -107,6 +134,18 @@ export function App() {
     [syncStatus, notify],
   );
 
+  useEffect(() => {
+    function handleRouteChange() {
+      setRouteSlug(parseCommunitySlugFromLocation());
+    }
+    window.addEventListener('popstate', handleRouteChange);
+    window.addEventListener('hashchange', handleRouteChange);
+    return () => {
+      window.removeEventListener('popstate', handleRouteChange);
+      window.removeEventListener('hashchange', handleRouteChange);
+    };
+  }, []);
+
   // 初期ロード
   useEffect(() => {
     let active = true;
@@ -135,6 +174,8 @@ export function App() {
         }
       } catch {
         if (active) setLoaded(true);
+      } finally {
+        if (active) setInitialSyncDone(true);
       }
     }
     void init();
@@ -160,48 +201,77 @@ export function App() {
     [autoSync, syncStatus, runSync],
   );
 
-  const activeCommunities = useMemo(
+  const allActiveCommunities = useMemo(
     () => ensureCommunities(data.communities).filter((c) => !c.deletedAt),
     [data.communities],
   );
 
-  const communityMap = useMemo(
-    () => new Map(activeCommunities.map((c) => [c.id, c])),
-    [activeCommunities],
+  const scopedRootCommunity = useMemo(() => {
+    if (!routeSlug) return null;
+    return allActiveCommunities.find((c) => c.slug === routeSlug) || null;
+  }, [routeSlug, allActiveCommunities]);
+
+  const scopedCommunities = useMemo(
+    () => getScopedCommunities(scopedRootCommunity?.id ?? null, allActiveCommunities),
+    [scopedRootCommunity?.id, allActiveCommunities],
   );
 
-  const resolvedCommunityId =
-    activeCommunityId === 'all' || communityMap.has(activeCommunityId)
+  const scopedCommunityMap = useMemo(
+    () => new Map(scopedCommunities.map((c) => [c.id, c])),
+    [scopedCommunities],
+  );
+
+  const scopedCommunityIds = useMemo(
+    () => new Set(scopedCommunities.map((c) => c.id)),
+    [scopedCommunities],
+  );
+
+  const resolvedCommunityId = scopedRootCommunity
+    ? activeCommunityId === 'all' && scopedCommunities.length > 1
+      ? 'all'
+      : scopedCommunityIds.has(activeCommunityId)
+        ? activeCommunityId
+        : scopedRootCommunity.id
+    : activeCommunityId === 'all' || scopedCommunityMap.has(activeCommunityId)
       ? activeCommunityId
-      : activeCommunities[0]?.id || DEFAULT_COMMUNITY_ID;
+      : scopedCommunities[0]?.id || DEFAULT_COMMUNITY_ID;
 
   const defaultCommunityId =
     resolvedCommunityId === 'all'
-      ? activeCommunities[0]?.id || DEFAULT_COMMUNITY_ID
+      ? scopedRootCommunity?.id || scopedCommunities[0]?.id || DEFAULT_COMMUNITY_ID
       : resolvedCommunityId;
 
   const currentMapStyle =
     resolvedCommunityId === 'all'
-      ? 'standard'
-      : communityMap.get(resolvedCommunityId)?.mapStyle || 'standard';
+      ? scopedRootCommunity?.mapStyle || 'standard'
+      : scopedCommunityMap.get(resolvedCommunityId)?.mapStyle || 'standard';
 
   const activeSpots = useMemo(() => data.spots.filter((s) => !s.deletedAt), [data.spots]);
 
+  const scopedActiveSpots = useMemo(() => {
+    if (!scopedRootCommunity) return activeSpots;
+    return activeSpots.filter((s) =>
+      scopedCommunityIds.has(resolveSpotCommunityId(s, allActiveCommunities)),
+    );
+  }, [activeSpots, scopedRootCommunity, scopedCommunityIds, allActiveCommunities]);
+
   const spotCountsByCommunity = useMemo(() => {
     const counts: Record<string, number> = {};
-    for (const s of activeSpots) {
-      const cid = resolveSpotCommunityId(s, activeCommunities);
-      counts[cid] = (counts[cid] || 0) + 1;
+    for (const s of scopedActiveSpots) {
+      const cid = resolveSpotCommunityId(s, allActiveCommunities);
+      if (scopedCommunityIds.has(cid)) {
+        counts[cid] = (counts[cid] || 0) + 1;
+      }
     }
     return counts;
-  }, [activeSpots, activeCommunities]);
+  }, [scopedActiveSpots, allActiveCommunities, scopedCommunityIds]);
 
   const visibleSpots = useMemo(() => {
-    if (resolvedCommunityId === 'all') return activeSpots;
-    return activeSpots.filter(
-      (s) => resolveSpotCommunityId(s, activeCommunities) === resolvedCommunityId,
+    if (resolvedCommunityId === 'all') return scopedActiveSpots;
+    return scopedActiveSpots.filter(
+      (s) => resolveSpotCommunityId(s, allActiveCommunities) === resolvedCommunityId,
     );
-  }, [activeSpots, activeCommunities, resolvedCommunityId]);
+  }, [scopedActiveSpots, allActiveCommunities, resolvedCommunityId]);
 
   const areas = useMemo(() => {
     const set = new Set<string>();
@@ -215,8 +285,14 @@ export function App() {
     const q = searchQuery.trim().toLowerCase();
     const list = visibleSpots.filter((s) => {
       if (statusFilter !== 'all' && s.status !== statusFilter) return false;
+      if (frequentOnly && !s.isFrequent) return false;
       if (categoryFilter !== 'all' && s.category !== categoryFilter) return false;
       if (areaFilter !== 'all' && s.area.trim() !== areaFilter) return false;
+      if (importanceFilter === 'none') {
+        if (getSpotImportance(s)) return false;
+      } else if (importanceFilter !== 'all') {
+        if (getSpotImportance(s) !== importanceFilter) return false;
+      }
       if (q) {
         const hay = [s.name, s.area, s.address || '', s.memo, ...s.tags].join(' ').toLowerCase();
         if (!hay.includes(q)) return false;
@@ -224,23 +300,18 @@ export function App() {
       return true;
     });
 
-    return [...list].sort((a, b) => {
-      if (sortBy === 'name') {
-        return a.name.localeCompare(b.name, 'ja');
-      }
-      if (sortBy === 'rating') {
-        const aMax = a.visits.reduce((m, v) => Math.max(m, v.rating), 0);
-        const bMax = b.visits.reduce((m, v) => Math.max(m, v.rating), 0);
-        if (bMax !== aMax) return bMax - aMax;
-      }
-      if (sortBy === 'priority') {
-        const aW = a.priority ? PRIORITY_WEIGHT[a.priority] : 0;
-        const bW = b.priority ? PRIORITY_WEIGHT[b.priority] : 0;
-        if (bW !== aW) return bW - aW;
-      }
-      return b.updatedAt.localeCompare(a.updatedAt);
-    });
-  }, [visibleSpots, statusFilter, categoryFilter, areaFilter, searchQuery, sortBy]);
+    return sortSpots(list, sortBy, sortOrder);
+  }, [
+    visibleSpots,
+    statusFilter,
+    frequentOnly,
+    categoryFilter,
+    areaFilter,
+    importanceFilter,
+    searchQuery,
+    sortBy,
+    sortOrder,
+  ]);
 
   const wantCount = useMemo(
     () => visibleSpots.filter((s) => s.status === 'want').length,
@@ -250,24 +321,55 @@ export function App() {
     () => visibleSpots.filter((s) => s.status === 'visited').length,
     [visibleSpots],
   );
+  const frequentCount = useMemo(
+    () => visibleSpots.filter((s) => s.isFrequent).length,
+    [visibleSpots],
+  );
 
   const detailSpot = useMemo(
-    () => activeSpots.find((s) => s.id === detailSpotId) || null,
-    [activeSpots, detailSpotId],
+    () => scopedActiveSpots.find((s) => s.id === detailSpotId) || null,
+    [scopedActiveSpots, detailSpotId],
   );
 
   function handleSelectCommunity(id: 'all' | string) {
+    if (scopedRootCommunity) {
+      if (id === 'all' ? scopedCommunities.length > 1 : scopedCommunityIds.has(id)) {
+        setActiveCommunityId(id);
+        setAreaFilter('all');
+      }
+      return;
+    }
     setActiveCommunityId(id);
     localStorage.setItem('andiamo-active-community', id);
     setAreaFilter('all');
   }
 
+  async function handleCopyCommunityUrl(comm: Community) {
+    const url = buildCommunityUrl(comm.slug);
+    try {
+      await navigator.clipboard.writeText(url);
+      notify(`URL をコピーしました: ${url}`);
+    } catch {
+      window.prompt('このコミュニティの独自 URL（コピーしてご利用ください）:', url);
+    }
+  }
+
   async function handleSaveCommunity(community: Community) {
     const existingList = ensureCommunities(data.communities);
     const exists = existingList.some((c) => c.id === community.id);
+
+    let normalizedCommunity = community;
+    if (scopedRootCommunity) {
+      if (community.id === scopedRootCommunity.id) {
+        normalizedCommunity = { ...community, parentId: scopedRootCommunity.parentId };
+      } else if (!community.parentId || !scopedCommunityIds.has(community.parentId)) {
+        normalizedCommunity = { ...community, parentId: scopedRootCommunity.id };
+      }
+    }
+
     const nextCommunities = exists
-      ? existingList.map((c) => (c.id === community.id ? community : c))
-      : [...existingList, community];
+      ? existingList.map((c) => (c.id === normalizedCommunity.id ? normalizedCommunity : c))
+      : [...existingList, normalizedCommunity];
 
     const nextData: AndiamoData = {
       version: 1,
@@ -276,17 +378,49 @@ export function App() {
       spots: data.spots,
     };
     await persistAndMaybeSync(nextData);
-    notify(exists ? 'コミュニティを更新しました。' : `コミュニティ「${community.name}」を作成しました。`);
+    notify(
+      exists
+        ? 'コミュニティを更新しました。'
+        : `コミュニティ「${normalizedCommunity.name}」を作成しました。`,
+    );
   }
 
   async function handleDeleteCommunity(communityId: string) {
-    if (activeCommunities.length <= 1) return;
-    const fallbackId = activeCommunities.find((c) => c.id !== communityId)?.id || DEFAULT_COMMUNITY_ID;
+    if (scopedCommunities.length <= 1) return;
+    if (scopedRootCommunity && communityId === scopedRootCommunity.id) return;
+
+    const target = scopedCommunityMap.get(communityId);
+    const parentCandidate =
+      target?.parentId &&
+      target.parentId !== communityId &&
+      scopedCommunityMap.has(target.parentId)
+        ? target.parentId
+        : null;
+    const fallbackId =
+      parentCandidate ||
+      scopedRootCommunity?.id ||
+      scopedCommunities.find((c) => c.id !== communityId)?.id ||
+      DEFAULT_COMMUNITY_ID;
+
     const now = new Date().toISOString();
 
-    const nextCommunities = ensureCommunities(data.communities).map((c) =>
-      c.id === communityId ? { ...c, deletedAt: now, updatedAt: now } : c,
-    );
+    const nextCommunities = ensureCommunities(data.communities).map((c) => {
+      if (c.id === communityId) {
+        return { ...c, deletedAt: now, updatedAt: now };
+      }
+      if (!c.deletedAt && c.parentId === communityId) {
+        return {
+          ...c,
+          parentId:
+            scopedRootCommunity && fallbackId === scopedRootCommunity.id
+              ? scopedRootCommunity.id
+              : parentCandidate || undefined,
+          updatedAt: now,
+        };
+      }
+      return c;
+    });
+
     const nextSpots = data.spots.map((s) =>
       !s.deletedAt && s.communityId === communityId
         ? { ...s, communityId: fallbackId, updatedAt: now }
@@ -303,7 +437,7 @@ export function App() {
     if (resolvedCommunityId === communityId) {
       handleSelectCommunity(fallbackId);
     }
-    notify('コミュニティを削除しました（登録済みスポットは他のコミュニティへ移動しました）。');
+    notify('コミュニティを削除しました（登録済みスポットは引き継がれました）。');
   }
 
   async function handleSaveSpot(spot: Spot) {
@@ -371,7 +505,15 @@ export function App() {
   }
 
   function handleExportJson() {
-    const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+    const exportPayload: AndiamoData = scopedRootCommunity
+      ? {
+          version: 1,
+          updatedAt: data.updatedAt,
+          communities: scopedCommunities,
+          spots: scopedActiveSpots,
+        }
+      : data;
+    const blob = new Blob([JSON.stringify(exportPayload, null, 2)], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
@@ -422,10 +564,53 @@ export function App() {
     setOpenDraftTrigger((n) => n + 1);
   }, []);
 
-  if (!loaded) {
+  if (!loaded || (routeSlug && !scopedRootCommunity && !initialSyncDone)) {
     return (
       <div style={{ padding: 48, textAlign: 'center', color: 'var(--text-muted)' }}>
         読み込み中...
+      </div>
+    );
+  }
+
+  if (routeSlug && !scopedRootCommunity) {
+    return (
+      <div style={{ padding: 24 }}>
+        <div className="empty-state">
+          <MapPin size={38} color="var(--text-light)" />
+          <h3>指定されたコミュニティが見つかりませんでした</h3>
+          <p>
+            URL が正しいかご確認ください。この端末または同期先（Creator Spot）に該当するコミュニティが存在しません。
+          </p>
+          <div className="empty-actions">
+            <button
+              type="button"
+              className="btn btn-secondary"
+              onClick={() => setSyncModalOpen(true)}
+            >
+              {syncStatus?.staticMode
+                ? 'データ管理（JSON読み込み）を開く'
+                : 'Creator Spot 同期設定を確認'}
+            </button>
+          </div>
+        </div>
+        {syncModalOpen && (
+          <SyncSettingsModal
+            syncStatus={syncStatus}
+            autoSync={autoSync}
+            isSyncing={isSyncing}
+            onToggleAutoSync={(enabled) => {
+              setAutoSync(enabled);
+              localStorage.setItem('andiamo-auto-sync', String(enabled));
+            }}
+            onSaveConfig={handleSaveSyncConfig}
+            onDisconnect={handleDisconnectSync}
+            onSyncNow={() => runSync()}
+            onExportJson={handleExportJson}
+            onImportJson={handleImportJson}
+            onLoadSampleData={handleLoadSamples}
+            onClose={() => setSyncModalOpen(false)}
+          />
+        )}
       </div>
     );
   }
@@ -435,12 +620,14 @@ export function App() {
       <Header
         activeTab={activeTab}
         onChangeTab={setActiveTab}
-        communities={activeCommunities}
+        communities={scopedCommunities}
+        scopedRootCommunity={scopedRootCommunity}
         activeCommunityId={resolvedCommunityId}
         spotCounts={spotCountsByCommunity}
-        totalSpotCount={activeSpots.length}
+        totalSpotCount={scopedActiveSpots.length}
         onSelectCommunity={handleSelectCommunity}
         onOpenManageCommunities={() => setCommunityModalOpen(true)}
+        onCopyCommunityUrl={(comm) => void handleCopyCommunityUrl(comm)}
         syncStatus={syncStatus}
         isSyncing={isSyncing}
         onOpenSyncSettings={() => setSyncModalOpen(true)}
@@ -473,7 +660,18 @@ export function App() {
                 >
                   行った ({visitedCount})
                 </button>
+                <button
+                  type="button"
+                  className={`stat-chip frequent ${frequentOnly ? 'active' : ''}`}
+                  onClick={() => setFrequentOnly((prev) => !prev)}
+                >
+                  <Repeat size={13} />
+                  よく行く ({frequentCount})
+                </button>
               </div>
+              <span className="summary-count">
+                表示中: {filteredSpots.length} / {visibleSpots.length} 件
+              </span>
             </div>
 
             <div className="filter-toolbar">
@@ -503,6 +701,23 @@ export function App() {
 
               <select
                 className="field-select"
+                value={importanceFilter}
+                onChange={(e) =>
+                  setImportanceFilter(e.target.value as 'all' | SpotImportance | 'none')
+                }
+                aria-label="重要度で絞り込む"
+              >
+                <option value="all">すべての重要度</option>
+                {IMPORTANCE_OPTIONS.map((opt) => (
+                  <option key={opt.id} value={opt.id}>
+                    {opt.label}
+                  </option>
+                ))}
+                <option value="none">重要度：未設定</option>
+              </select>
+
+              <select
+                className="field-select"
                 value={areaFilter}
                 onChange={(e) => setAreaFilter(e.target.value)}
                 aria-label="エリアで絞り込む"
@@ -515,17 +730,43 @@ export function App() {
                 ))}
               </select>
 
-              <select
-                className="field-select"
-                value={sortBy}
-                onChange={(e) => setSortBy(e.target.value as SortOption)}
-                aria-label="並び替え"
-              >
-                <option value="updated">更新が新しい順</option>
-                <option value="rating">評価が高い順</option>
-                <option value="priority">優先度が高い順</option>
-                <option value="name">名前順</option>
-              </select>
+              <div className="sort-control-group">
+                <select
+                  className="field-select"
+                  value={sortBy}
+                  onChange={(e) => {
+                    const next = e.target.value as SortOption;
+                    setSortBy(next);
+                    setSortOrder(getDefaultSortOrder(next));
+                  }}
+                  aria-label="並び替え項目"
+                >
+                  {SORT_OPTIONS.map((opt) => (
+                    <option key={opt.id} value={opt.id}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm sort-order-btn"
+                  onClick={() => setSortOrder((prev) => (prev === 'desc' ? 'asc' : 'desc'))}
+                  title={sortOrder === 'desc' ? '現在：降順（クリックで昇順に切替）' : '現在：昇順（クリックで降順に切替）'}
+                  aria-label={sortOrder === 'desc' ? '降順を昇順に切り替え' : '昇順を降順に切り替え'}
+                >
+                  {sortOrder === 'desc' ? (
+                    <>
+                      <ArrowDownWideNarrow size={15} />
+                      <span>降順</span>
+                    </>
+                  ) : (
+                    <>
+                      <ArrowUpNarrowWide size={15} />
+                      <span>昇順</span>
+                    </>
+                  )}
+                </button>
+              </div>
             </div>
 
             {visibleSpots.length === 0 ? (
@@ -567,6 +808,8 @@ export function App() {
                   className="btn btn-secondary"
                   onClick={() => {
                     setStatusFilter('all');
+                    setFrequentOnly(false);
+                    setImportanceFilter('all');
                     setCategoryFilter('all');
                     setAreaFilter('all');
                     setSearchQuery('');
@@ -583,7 +826,9 @@ export function App() {
                     spot={spot}
                     community={
                       resolvedCommunityId === 'all'
-                        ? communityMap.get(resolveSpotCommunityId(spot, activeCommunities))
+                        ? scopedCommunityMap.get(
+                            resolveSpotCommunityId(spot, allActiveCommunities),
+                          )
                         : undefined
                     }
                     onSelect={(s) => {
@@ -604,7 +849,7 @@ export function App() {
         {activeTab === 'map' && (
           <MapView
             spots={visibleSpots}
-            communities={activeCommunities}
+            communities={scopedCommunities}
             activeCommunityId={resolvedCommunityId}
             mapStyle={currentMapStyle}
             openDraftTrigger={openDraftTrigger}
@@ -634,7 +879,7 @@ export function App() {
 
       {formOpen && (
         <SpotFormModal
-          communities={activeCommunities}
+          communities={scopedCommunities}
           defaultCommunityId={defaultCommunityId}
           initialSpot={editingSpot}
           initialCoords={initialCoords}
@@ -650,7 +895,9 @@ export function App() {
       {detailSpot && (
         <SpotDetailModal
           spot={detailSpot}
-          community={communityMap.get(resolveSpotCommunityId(detailSpot, activeCommunities))}
+          community={scopedCommunityMap.get(
+            resolveSpotCommunityId(detailSpot, allActiveCommunities),
+          )}
           syncStatus={syncStatus}
           initialOpenVisitForm={detailOpenVisitForm}
           onClose={() => {
@@ -671,12 +918,14 @@ export function App() {
 
       {communityModalOpen && (
         <CommunityModal
-          communities={activeCommunities}
+          communities={scopedCommunities}
+          scopedRootCommunity={scopedRootCommunity}
           spotCounts={spotCountsByCommunity}
           activeCommunityId={resolvedCommunityId}
           onSelectCommunity={handleSelectCommunity}
           onSaveCommunity={handleSaveCommunity}
           onDeleteCommunity={handleDeleteCommunity}
+          onCopyUrl={(comm) => void handleCopyCommunityUrl(comm)}
           onClose={() => setCommunityModalOpen(false)}
         />
       )}

@@ -1,5 +1,10 @@
-import { Bookmark, Camera, CheckCircle2, MapPin, Star } from 'lucide-react';
-import { CATEGORY_MAP, PRIORITY_LABELS, STATUS_LABELS } from '../lib/constants';
+import { Bookmark, Camera, CheckCircle2, MapPin, Repeat, Star } from 'lucide-react';
+import {
+  CATEGORY_MAP,
+  getSpotImportance,
+  IMPORTANCE_MAP,
+  STATUS_LABELS,
+} from '../lib/constants';
 import { usePhotoSrc } from '../lib/photoUrl';
 import type { Community, Spot } from '../types';
 import { CategoryIcon } from './CategoryIcon';
@@ -13,6 +18,8 @@ interface SpotCardProps {
 
 export function SpotCard({ spot, community, onSelect, onQuickVisit }: SpotCardProps) {
   const category = CATEGORY_MAP[spot.category] || CATEGORY_MAP.other;
+  const importance = getSpotImportance(spot);
+  const importanceMeta = importance ? IMPORTANCE_MAP[importance] : null;
   const coverPhoto = spot.photos[0];
   const coverSrc = usePhotoSrc(coverPhoto, 512);
 
@@ -41,6 +48,13 @@ export function SpotCard({ spot, community, onSelect, onQuickVisit }: SpotCardPr
           {STATUS_LABELS[spot.status]}
         </span>
 
+        {spot.isFrequent && (
+          <span className="frequent-badge">
+            <Repeat size={11} />
+            よく行く
+          </span>
+        )}
+
         {spot.photos.length > 0 && (
           <span className="photo-count-badge">
             <Camera size={12} />
@@ -59,6 +73,18 @@ export function SpotCard({ spot, community, onSelect, onQuickVisit }: SpotCardPr
               <CategoryIcon category={spot.category} size={12} />
               {category.label}
             </span>
+            {importanceMeta && (
+              <span
+                className="importance-badge"
+                style={{
+                  backgroundColor: importanceMeta.bgColor,
+                  color: importanceMeta.color,
+                  borderColor: importanceMeta.borderColor,
+                }}
+              >
+                {importanceMeta.label}
+              </span>
+            )}
             {community && (
               <span className="community-badge">
                 <span className="community-dot sm" style={{ backgroundColor: community.color }} />
@@ -108,7 +134,7 @@ export function SpotCard({ spot, community, onSelect, onQuickVisit }: SpotCardPr
             </>
           ) : (
             <>
-              <span>{spot.priority ? PRIORITY_LABELS[spot.priority] : '行きたいリスト'}</span>
+              <span>行きたいリスト</span>
               <button
                 type="button"
                 className="btn btn-secondary btn-sm"

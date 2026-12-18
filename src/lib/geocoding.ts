@@ -1,3 +1,11 @@
+import {
+  isAbortError,
+  markGeoBackendUnavailable,
+  reverseGeocodeDirect,
+  searchPlacesDirect,
+  shouldBypassGeoBackend,
+} from './clientGeo';
+
 export interface GeoSearchResult {
   displayName: string;
   name: string;
@@ -19,6 +27,10 @@ export interface SearchPlacesOptions {
   signal?: AbortSignal;
 }
 
+function isJsonResponse(res: Response): boolean {
+  return (res.headers.get('content-type') || '').toLowerCase().includes('application/json');
+}
+
 export async function searchPlaces(
   query: string,
   optionsOrSignal?: SearchPlacesOptions | AbortSignal,
@@ -33,22 +45,40 @@ export async function searchPlaces(
     opts = optionsOrSignal;
   }
 
+  if (shouldBypassGeoBackend()) {
+    return searchPlacesDirect(trimmed, opts);
+  }
+
   const params = new URLSearchParams({ q: trimmed });
   if (typeof opts.lat === 'number' && typeof opts.lng === 'number') {
     params.set('lat', String(opts.lat));
     params.set('lon', String(opts.lng));
   }
 
-  const res = await fetch(`/api/geo/search?${params.toString()}`, {
-    signal: opts.signal,
-  });
+  try {
+    const res = await fetch(`/api/geo/search?${params.toString()}`, {
+      signal: opts.signal,
+    });
 
-  if (!res.ok) {
-    throw new Error('地図検索サービスへの接続に失敗しました。');
+    if (res.status === 404 || res.status === 405 || !isJsonResponse(res)) {
+      markGeoBackendUnavailable();
+      return searchPlacesDirect(trimmed, opts);
+    }
+
+    if (!res.ok) {
+      throw new Error('地図検索サービスへの接続に失敗しました。');
+    }
+
+    const json = (await res.json()) as { results?: GeoSearchResult[] };
+    return Array.isArray(json.results) ? json.results : [];
+  } catch (err) {
+    if (isAbortError(err)) throw err;
+    if (!shouldBypassGeoBackend()) {
+      markGeoBackendUnavailable();
+      return searchPlacesDirect(trimmed, opts);
+    }
+    throw err;
   }
-
-  const json = (await res.json()) as { results?: GeoSearchResult[] };
-  return Array.isArray(json.results) ? json.results : [];
 }
 
 export async function reverseGeocode(
@@ -56,16 +86,26 @@ export async function reverseGeocode(
   lng: number,
   signal?: AbortSignal,
 ): Promise<ReverseGeoResult | null> {
+  if (shouldBypassGeoBackend()) {
+    return reverseGeocodeDirect(lat, lng, signal);
+  }
+
   try {
     const params = new URLSearchParams({
       lat: String(lat),
       lon: String(lng),
     });
     const res = await fetch(`/api/geo/reverse?${params.toString()}`, { signal });
+    if (res.status === 404 || res.status === 405 || !isJsonResponse(res)) {
+      markGeoBackendUnavailable();
+      return reverseGeocodeDirect(lat, lng, signal);
+    }
     if (!res.ok) return null;
     const json = (await res.json()) as { result?: ReverseGeoResult | null };
     return json.result || null;
-  } catch {
-    return null;
+  } catch (err) {
+    if (isAbortError(err)) return null;
+    markGeoBackendUnavailable();
+    return reverseGeocodeDirect(lat, lng, signal);
   }
 }

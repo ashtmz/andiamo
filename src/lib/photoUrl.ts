@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import type { SpotPhoto } from '../types';
+import { isStaticDeployment } from './constants';
 import { getLocalPhoto } from './localDb';
 
 export function getSpotRemotePhotoUrl(spotPath: string, size?: number): string {
@@ -35,7 +36,7 @@ export function usePhotoSrc(photo: SpotPhoto | undefined, size = 1024): string |
         }
       }
 
-      if (photo.spotPath && active) {
+      if (photo.spotPath && active && !isStaticDeployment()) {
         setSrc(getSpotRemotePhotoUrl(photo.spotPath, size));
       } else if (active) {
         setSrc(null);

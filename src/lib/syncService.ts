@@ -1,5 +1,5 @@
 import type { AndiamoData, Spot, SpotDirectoryEntry, SyncStatus } from '../types';
-import { ensureCommunities } from './constants';
+import { ensureCommunities, isStaticDeployment } from './constants';
 import { getLocalPhoto, saveLocalData } from './localDb';
 
 async function parseApiResponse<T>(res: Response): Promise<T> {
@@ -19,9 +19,34 @@ async function parseApiResponse<T>(res: Response): Promise<T> {
   return json as T;
 }
 
+export function createStaticSyncStatus(): SyncStatus {
+  return {
+    configured: false,
+    connected: false,
+    staticMode: true,
+    baseUrl: '',
+    tokenHint: '',
+    connection: null,
+    scopes: [],
+    canWrite: false,
+    error: null,
+  };
+}
+
 export async function fetchSyncStatus(): Promise<SyncStatus> {
-  const res = await fetch('/api/sync/status', { cache: 'no-store' });
-  return parseApiResponse<SyncStatus>(res);
+  if (isStaticDeployment()) {
+    return createStaticSyncStatus();
+  }
+  try {
+    const res = await fetch('/api/sync/status', { cache: 'no-store' });
+    const contentType = (res.headers.get('content-type') || '').toLowerCase();
+    if (res.status === 404 || res.status === 405 || !contentType.includes('application/json')) {
+      return createStaticSyncStatus();
+    }
+    return parseApiResponse<SyncStatus>(res);
+  } catch {
+    return createStaticSyncStatus();
+  }
 }
 
 export async function saveSyncConfig(baseUrl: string, token: string): Promise<SyncStatus> {
